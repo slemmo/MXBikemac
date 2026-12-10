@@ -1,8 +1,8 @@
 [package]
-name = "ridgeline-mx"
+name = "mx-bike"
 version = "0.1.0"
 edition = "2021"
-description = "Ridgeline MX: a side-view dirt bike physics game with a bike builder and track editor"
+description = "MX Bike: a side-view dirt bike physics game with a bike builder and track editor"
 
 [dependencies]
 macroquad = { version = "0.4", features = ["audio"] }

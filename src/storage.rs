@@ -1,7 +1,7 @@
 //! Built-in content and the player's saved tracks, bikes, best times and ghosts.
 //!
 //! Saved files live in the platform data folder, e.g. on macOS
-//! `~/Library/Application Support/Ridgeline MX/`.
+//! `~/Library/Application Support/MX Bike/`.
 
 use crate::bike::BikeSetup;
 use crate::track::{sanitize, Track};
@@ -39,7 +39,7 @@ pub fn builtin_tracks() -> Vec<Track> {
 
 pub fn data_dir() -> PathBuf {
     let base = dirs::data_dir().unwrap_or_else(|| PathBuf::from("."));
-    base.join("Ridgeline MX")
+    base.join("MX Bike")
 }
 
 fn sub(name: &str) -> PathBuf {

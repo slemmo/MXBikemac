@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
-# Builds "Ridgeline MX.app" for Apple Silicon and zips it into dist/.
+# Builds "MX Bike.app" for Apple Silicon and zips it into dist/.
 # Usage (on a Mac):  ./scripts/build_mac_app.sh
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-APP_NAME="Ridgeline MX"
-BIN="ridgeline-mx"
+APP_NAME="MX Bike"
+BIN="mx-bike"
 TARGET="${TARGET:-aarch64-apple-darwin}"
 VERSION="$(grep -m1 '^version' Cargo.toml | cut -d'"' -f2)"
 
@@ -34,7 +34,7 @@ cat > "$APP/Contents/Info.plist" <<PLIST
 <dict>
   <key>CFBundleName</key><string>$APP_NAME</string>
   <key>CFBundleDisplayName</key><string>$APP_NAME</string>
-  <key>CFBundleIdentifier</key><string>io.github.slemmo.ridgelinemx</string>
+  <key>CFBundleIdentifier</key><string>io.github.slemmo.mxbike</string>
   <key>CFBundleExecutable</key><string>$BIN</string>
   <key>CFBundleIconFile</key><string>AppIcon</string>
   <key>CFBundlePackageType</key><string>APPL</string>
@@ -50,5 +50,5 @@ PLIST
 # Ad-hoc signature so Apple Silicon will run it (not notarized).
 codesign --force --deep --sign - "$APP"
 
-(cd dist && rm -f "Ridgeline-MX-macOS-arm64.zip" && ditto -c -k --keepParent "$APP_NAME.app" "Ridgeline-MX-macOS-arm64.zip")
-echo "Built $APP and dist/Ridgeline-MX-macOS-arm64.zip"
+(cd dist && rm -f "MX-Bike-macOS-arm64.zip" && ditto -c -k --keepParent "$APP_NAME.app" "MX-Bike-macOS-arm64.zip")
+echo "Built $APP and dist/MX-Bike-macOS-arm64.zip"

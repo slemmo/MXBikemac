@@ -313,6 +313,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "mx-bike"
+version = "0.1.0"
+dependencies = [
+ "dirs",
+ "macroquad",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "ndk-sys"
 version = "0.2.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -418,16 +428,6 @@ checksum = "60dc65c0ff1a7ae1294b0c67b9f14baf70b644404010370171787bfac1038fc0"
 dependencies = [
  "libredox",
  "thiserror",
-]
-
-[[package]]
-name = "ridgeline-mx"
-version = "0.1.0"
-dependencies = [
- "dirs",
- "macroquad",
- "serde",
- "serde_json",
 ]
 
 [[package]]

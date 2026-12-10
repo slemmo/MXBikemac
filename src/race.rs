@@ -87,7 +87,7 @@ impl Race {
             test_mode,
             lap_splits: Vec::new(),
             flash: None,
-            robot: std::env::var("RIDGELINE_ROBOT").is_ok(),
+            robot: std::env::var("MXBIKE_ROBOT").is_ok(),
         }
     }
 

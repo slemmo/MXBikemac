@@ -1,4 +1,4 @@
-//! Ridgeline MX: a side-view dirt bike physics game with a bike builder and a
+//! MX Bike: a side-view dirt bike physics game with a bike builder and a
 //! mouse-drawn track editor.
 
 mod audio;
@@ -24,7 +24,7 @@ use track::Track;
 use tune::{Tune, TuneAction};
 use ui::{pal, Ui, VH, VW};
 
-const TITLE: &str = "Ridgeline MX";
+const TITLE: &str = "MX Bike";
 
 fn window_conf() -> Conf {
     Conf {
@@ -280,8 +280,8 @@ impl App {
             full.h,
             pal::rgba(16, 20, 28, 215),
         );
-        ui.text("RIDGELINE", 48.0, 110.0, 64.0, pal::ACCENT);
-        ui.text("MX", 48.0, 162.0, 52.0, pal::TEXT);
+        ui.text("MX", 48.0, 150.0, 80.0, pal::ACCENT);
+        ui.text("BIKE", 48.0 + ui.text_width("MX ", 80.0), 150.0, 80.0, pal::TEXT);
         ui.text(
             "dirt bike physics, builder & track editor",
             50.0,
@@ -546,7 +546,7 @@ impl App {
 #[macroquad::main(window_conf)]
 async fn main() {
     let settings = storage::load_settings();
-    let mute = std::env::args().any(|a| a == "--mute") || std::env::var("RIDGELINE_MUTE").is_ok();
+    let mute = std::env::args().any(|a| a == "--mute") || std::env::var("MXBIKE_MUTE").is_ok();
     let audio = if mute {
         Audio::disabled()
     } else {
@@ -554,7 +554,7 @@ async fn main() {
     };
     let mut app = App::new(audio, settings);
     // Developer hook for automated screenshots: start on a given screen.
-    match std::env::var("RIDGELINE_START").as_deref() {
+    match std::env::var("MXBIKE_START").as_deref() {
         Ok("race") => {
             let race = Race::new(app.track().clone(), app.bike().clone(), true, false, false);
             app.screen = Screen::Race(Box::new(race), Back::Menu);
@@ -570,11 +570,11 @@ async fn main() {
         Ok("tracks") => app.screen = Screen::TrackSelect,
         _ => {}
     }
-    let shot_frame: u32 = std::env::var("RIDGELINE_SHOT_FRAME")
+    let shot_frame: u32 = std::env::var("MXBIKE_SHOT_FRAME")
         .ok()
         .and_then(|v| v.parse().ok())
         .unwrap_or(240);
-    let shot = std::env::var("RIDGELINE_SCREENSHOT").ok();
+    let shot = std::env::var("MXBIKE_SCREENSHOT").ok();
     let mut frames = 0u32;
     loop {
         app.frame();
