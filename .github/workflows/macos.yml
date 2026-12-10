@@ -1,0 +1,25 @@
+name: macOS build
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: macos-14 # Apple Silicon runner
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-darwin
+      - uses: Swatinem/rust-cache@v2
+      - name: Test
+        run: cargo test --release
+      - name: Build app bundle
+        run: ./scripts/build_mac_app.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Ridgeline-MX-macOS-arm64
+          path: dist/Ridgeline-MX-macOS-arm64.zip
