@@ -246,6 +246,38 @@ impl Pose {
         }
     }
 
+    /// Blend between two physics states so motion is smooth at any frame rate.
+    pub fn lerp(&self, b: &Pose, t: f32) -> Pose {
+        let t = t.clamp(0.0, 1.0);
+        let la = |x: f32, y: f32| {
+            let mut d = y - x;
+            if d > std::f32::consts::PI {
+                d -= std::f32::consts::TAU;
+            } else if d < -std::f32::consts::PI {
+                d += std::f32::consts::TAU;
+            }
+            x + d * t
+        };
+        Pose {
+            pos: self.pos.lerp(b.pos, t),
+            angle: la(self.angle, b.angle),
+            wheels: [
+                self.wheels[0].lerp(b.wheels[0], t),
+                self.wheels[1].lerp(b.wheels[1], t),
+            ],
+            wheel_angle: [
+                self.wheel_angle[0] + (b.wheel_angle[0] - self.wheel_angle[0]) * t,
+                self.wheel_angle[1] + (b.wheel_angle[1] - self.wheel_angle[1]) * t,
+            ],
+            radii: b.radii,
+            rider_on: b.rider_on,
+            rider: match (self.rider, b.rider) {
+                (Some((pa, aa)), Some((pb, ab))) => Some((pa.lerp(pb, t), la(aa, ab))),
+                (_, r) => r,
+            },
+        }
+    }
+
     pub fn from_ghost(g: &Ghost, t: f32) -> Option<Pose> {
         if g.frames.is_empty() {
             return None;

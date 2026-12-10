@@ -27,6 +27,8 @@ pub struct Race {
     pub track: Track,
     pub setup: BikeSetup,
     pub sim: BikeSim,
+    /// Pose before the latest physics tick, for smooth drawing.
+    prev_pose: Pose,
     phase: Phase,
     time: f32,
     accum: f32,
@@ -68,7 +70,9 @@ impl Race {
             width: 16.0,
         };
         let (mx, my) = mouse_position();
+        let prev_pose = Pose::from_sim(&sim);
         Race {
+            prev_pose,
             track,
             setup,
             sim,
@@ -257,6 +261,7 @@ impl Race {
         self.accum += dt;
         let mut n = 0;
         while self.accum >= TICK && n < 24 {
+            self.prev_pose = Pose::from_sim(&self.sim);
             self.sim.tick(&self.track);
             self.accum -= TICK;
             n += 1;
@@ -331,15 +336,18 @@ impl Race {
         }
     }
 
+    /// The bike as drawn: blended between the last two physics ticks.
+    fn display_pose(&self) -> Pose {
+        self.prev_pose
+            .lerp(&Pose::from_sim(&self.sim), self.accum / TICK)
+    }
+
     fn update_camera(&mut self, dt: f32) {
+        let pose = self.display_pose();
         let s = &self.sim;
-        let focus = if s.crashed {
-            s.rider
-                .as_ref()
-                .map(|r| (r.pos + s.frame.pos) * 0.5)
-                .unwrap_or(s.frame.pos)
-        } else {
-            s.frame.pos
+        let focus = match pose.rider {
+            Some((r, _)) => (r + pose.pos) * 0.5,
+            None => pose.pos,
         };
         let speed = s.frame.vel.length();
         let target = focus
@@ -359,10 +367,10 @@ impl Race {
         set_camera(&self.view.camera());
         render::draw_track_markers(&self.track, &self.view);
         if let Some(g) = &self.ghost {
-            let t = if matches!(self.phase, Phase::Countdown(_)) {
-                0.0
-            } else {
-                self.time
+            let t = match self.phase {
+                Phase::Countdown(_) => 0.0,
+                Phase::Running => self.time + self.accum,
+                _ => self.time,
             };
             if let Some(p) = Pose::from_ghost(g, t) {
                 render::draw_bike(&p, &self.setup, &BikeStyle::ghost());
@@ -370,7 +378,7 @@ impl Race {
         }
         render::draw_terrain(&self.track, &self.view);
         render::draw_bike(
-            &Pose::from_sim(&self.sim),
+            &self.display_pose(),
             &self.setup,
             &BikeStyle::for_setup(&self.setup),
         );

@@ -19,6 +19,7 @@ pub struct Tune {
     pub setup: BikeSetup,
     original: BikeSetup,
     preview: BikeSim,
+    prev: Pose,
     ground: Track,
     accum: f32,
     builtin_names: Vec<String>,
@@ -31,6 +32,7 @@ impl Tune {
         let ground = Track::flat("preview", 200.0);
         let preview = Self::drop_sim(&setup, &ground, 0.6);
         Tune {
+            prev: Pose::from_sim(&preview),
             original: setup.clone(),
             setup,
             preview,
@@ -90,6 +92,7 @@ impl Tune {
         // keep the preview bike simulating
         self.accum += dt;
         while self.accum >= TICK {
+            self.prev = Pose::from_sim(&self.preview);
             self.preview.tick(&self.ground);
             self.accum -= TICK;
         }
@@ -111,9 +114,11 @@ impl Tune {
         if ui.button(600.0, 12.0, 110.0, 38.0, "Revert") && !modal {
             self.setup = self.original.clone();
             self.preview = Self::drop_sim(&self.setup, &self.ground, 0.6);
+            self.prev = Pose::from_sim(&self.preview);
         }
         if ui.button(720.0, 12.0, 130.0, 38.0, "Drop Test") && !modal {
             self.preview = Self::drop_sim(&self.setup, &self.ground, 1.5);
+            self.prev = Pose::from_sim(&self.preview);
         }
         if ui.button(860.0, 12.0, 130.0, 38.0, "Test Ride") && !modal {
             action = TuneAction::TestRide(self.setup.clone());
@@ -216,6 +221,7 @@ impl Tune {
         if changed {
             let keep = self.preview.frame.pos;
             self.preview = BikeSim::new(&self.setup, &self.ground, keep.x);
+            self.prev = Pose::from_sim(&self.preview);
             self.preview.engine_on = false;
         }
 
@@ -347,7 +353,9 @@ impl Tune {
             draw_line(gx, 0.0, gx, -0.06, 0.01, pal::rgba(255, 255, 255, 120));
         }
         render::draw_bike(
-            &Pose::from_sim(&self.preview),
+            &self
+                .prev
+                .lerp(&Pose::from_sim(&self.preview), self.accum / TICK),
             &self.setup,
             &BikeStyle::for_setup(&self.setup),
         );

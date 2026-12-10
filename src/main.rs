@@ -61,6 +61,7 @@ struct Demo {
     setup: BikeSetup,
     accum: f32,
     view: View,
+    prev: Pose,
 }
 
 impl Demo {
@@ -68,6 +69,7 @@ impl Demo {
         let setup = BikeSetup::default();
         let sim = BikeSim::new(&setup, &track, 30.0);
         Demo {
+            prev: Pose::from_sim(&sim),
             view: View {
                 center: sim.frame.pos,
                 width: 30.0,
@@ -86,6 +88,7 @@ impl Demo {
             let (t, b) = autopilot(&self.sim, &self.track, 0.75);
             self.sim.throttle = t;
             self.sim.brake = b;
+            self.prev = Pose::from_sim(&self.sim);
             self.sim.tick(&self.track);
             if self.sim.crashed
                 && self
@@ -108,7 +111,9 @@ impl Demo {
         render::draw_track_markers(&self.track, &self.view);
         render::draw_terrain(&self.track, &self.view);
         render::draw_bike(
-            &Pose::from_sim(&self.sim),
+            &self
+                .prev
+                .lerp(&Pose::from_sim(&self.sim), self.accum / TICK),
             &self.setup,
             &BikeStyle::for_setup(&self.setup),
         );
@@ -281,7 +286,13 @@ impl App {
             pal::rgba(16, 20, 28, 215),
         );
         ui.text("MX", 48.0, 150.0, 80.0, pal::ACCENT);
-        ui.text("BIKE", 48.0 + ui.text_width("MX ", 80.0), 150.0, 80.0, pal::TEXT);
+        ui.text(
+            "BIKE",
+            48.0 + ui.text_width("MX ", 80.0),
+            150.0,
+            80.0,
+            pal::TEXT,
+        );
         ui.text(
             "dirt bike physics, builder & track editor",
             50.0,
