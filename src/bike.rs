@@ -105,7 +105,7 @@ pub fn params() -> Vec<Param> {
             "Engine power",
             "hp",
             10.0,
-            90.0,
+            1000.0,
             0,
             power_hp
         ),
@@ -338,5 +338,25 @@ impl BikeSetup {
     /// Top speed in a gear (km/h) at the rev limit.
     pub fn gear_top_speed(&self, gear: usize) -> f32 {
         self.gears.get(gear).copied().unwrap_or(0.0) * crate::physics::REDLINE_RPM / 1000.0
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn engine_power_goes_to_1000_hp() {
+        let p = params()
+            .into_iter()
+            .find(|p| p.label == "Engine power")
+            .unwrap();
+        assert_eq!((p.min, p.max), (10.0, 1000.0));
+        let b = BikeSetup {
+            power_hp: 1000.0,
+            ..BikeSetup::default()
+        }
+        .sanitized();
+        assert_eq!(b.power_hp, 1000.0);
     }
 }
