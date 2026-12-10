@@ -331,8 +331,8 @@ impl BikeSetup {
         ]
     }
 
-    pub fn total_mass(&self) -> f32 {
-        self.frame_mass + crate::physics::RIDER_MASS + self.front_wheel_mass + self.rear_wheel_mass
+    pub fn total_mass(&self, rider_mass: f32) -> f32 {
+        self.frame_mass + rider_mass + self.front_wheel_mass + self.rear_wheel_mass
     }
 
     /// Top speed in a gear (km/h) at the rev limit.

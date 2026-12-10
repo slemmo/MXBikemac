@@ -4,6 +4,7 @@
 use crate::bike::{params, BikeSetup, GEAR_MAX, GEAR_MIN, MAX_GEARS};
 use crate::physics::{BikeSim, TICK};
 use crate::render::{self, BikeStyle, Pose};
+use crate::storage::Rider;
 use crate::track::Track;
 use crate::ui::{pal, Ui, VW};
 use macroquad::prelude::*;
@@ -25,12 +26,13 @@ pub struct Tune {
     builtin_names: Vec<String>,
     status: Option<(String, f32)>,
     confirm_exit: bool,
+    rider: Rider,
 }
 
 impl Tune {
-    pub fn new(setup: BikeSetup, builtin_names: Vec<String>) -> Tune {
+    pub fn new(setup: BikeSetup, builtin_names: Vec<String>, rider: Rider) -> Tune {
         let ground = Track::flat("preview", 200.0);
-        let preview = Self::drop_sim(&setup, &ground, 0.6);
+        let preview = Self::drop_sim(&setup, &ground, 0.6, rider.weight);
         Tune {
             prev: Pose::from_sim(&preview),
             original: setup.clone(),
@@ -41,11 +43,12 @@ impl Tune {
             builtin_names,
             status: None,
             confirm_exit: false,
+            rider,
         }
     }
 
-    fn drop_sim(setup: &BikeSetup, ground: &Track, height: f32) -> BikeSim {
-        let mut s = BikeSim::new(setup, ground, 100.0);
+    fn drop_sim(setup: &BikeSetup, ground: &Track, height: f32, rider_mass: f32) -> BikeSim {
+        let mut s = BikeSim::with_rider(setup, ground, 100.0, rider_mass);
         s.engine_on = false;
         s.frame.pos.y += height;
         for w in &mut s.wheels {
@@ -113,11 +116,11 @@ impl Tune {
         }
         if ui.button(600.0, 12.0, 110.0, 38.0, "Revert") && !modal {
             self.setup = self.original.clone();
-            self.preview = Self::drop_sim(&self.setup, &self.ground, 0.6);
+            self.preview = Self::drop_sim(&self.setup, &self.ground, 0.6, self.rider.weight);
             self.prev = Pose::from_sim(&self.preview);
         }
         if ui.button(720.0, 12.0, 130.0, 38.0, "Drop Test") && !modal {
-            self.preview = Self::drop_sim(&self.setup, &self.ground, 1.5);
+            self.preview = Self::drop_sim(&self.setup, &self.ground, 1.5, self.rider.weight);
             self.prev = Pose::from_sim(&self.preview);
         }
         if ui.button(860.0, 12.0, 130.0, 38.0, "Test Ride") && !modal {
@@ -220,7 +223,8 @@ impl Tune {
 
         if changed {
             let keep = self.preview.frame.pos;
-            self.preview = BikeSim::new(&self.setup, &self.ground, keep.x);
+            self.preview =
+                BikeSim::with_rider(&self.setup, &self.ground, keep.x, self.rider.weight);
             self.prev = Pose::from_sim(&self.preview);
             self.preview.engine_on = false;
         }
@@ -233,7 +237,7 @@ impl Tune {
         // --- stats
         let mut sy = py + ph + 28.0;
         let s = &self.setup;
-        let total = s.total_mass();
+        let total = s.total_mass(self.rider.weight);
         let stat = |ui: &Ui, y: f32, k: &str, v: String| {
             ui.text(k, px + 4.0, y, 16.0, pal::TEXT_DIM);
             ui.text_right(&v, px + pw - 4.0, y, 16.0, pal::TEXT);
@@ -318,51 +322,67 @@ impl Tune {
     }
 
     fn draw_preview(&self, ui: &Ui, x: f32, y: f32, w: f32, h: f32) {
-        let sx = x * ui.s + ui.ox;
-        let sy = y * ui.s + ui.oy;
-        let sw = w * ui.s;
-        let sh = h * ui.s;
-        let width_m = 3.6;
-        let height_m = width_m * sh / sw;
-        let center = vec2(self.preview.frame.pos.x, 0.0 + height_m * 0.36);
-        let cam = Camera2D {
-            target: center,
-            zoom: vec2(2.0 / width_m, -2.0 / height_m),
-            viewport: Some((
-                sx as i32,
-                (screen_height() - sy - sh) as i32,
-                sw as i32,
-                sh as i32,
-            )),
-            ..Default::default()
-        };
-        set_camera(&cam);
-        // ground and a ruler
-        let x0 = center.x - width_m;
-        draw_rectangle(x0, -2.0, width_m * 2.0, 2.0, pal::rgb(122, 78, 46));
-        draw_line(
-            x0,
-            0.0,
-            x0 + width_m * 2.0,
-            0.0,
-            0.03,
-            pal::rgb(214, 168, 112),
-        );
-        for i in 0..8 {
-            let gx = (center.x - 2.0).floor() + i as f32 * 0.5;
-            draw_line(gx, 0.0, gx, -0.06, 0.01, pal::rgba(255, 255, 255, 120));
-        }
-        render::draw_bike(
-            &self
-                .prev
-                .lerp(&Pose::from_sim(&self.preview), self.accum / TICK),
+        let pose = self
+            .prev
+            .lerp(&Pose::from_sim(&self.preview), self.accum / TICK);
+        draw_bike_box(
+            ui,
+            (x, y, w, h),
+            &pose,
             &self.setup,
-            &BikeStyle::for_setup(&self.setup),
+            &BikeStyle::new(&self.setup, &self.rider),
+            Some(self.preview.frame.pos),
         );
-        // center of gravity marker
-        let c = self.preview.frame.pos;
+    }
+}
+
+/// Draw a bike standing on flat ground (y = 0) inside a UI box.
+pub fn draw_bike_box(
+    ui: &Ui,
+    rect: (f32, f32, f32, f32),
+    pose: &Pose,
+    setup: &BikeSetup,
+    style: &BikeStyle,
+    cog: Option<Vec2>,
+) {
+    let (x, y, w, h) = rect;
+    let sx = x * ui.s + ui.ox;
+    let sy = y * ui.s + ui.oy;
+    let sw = w * ui.s;
+    let sh = h * ui.s;
+    let width_m = 3.6;
+    let height_m = width_m * sh / sw;
+    let center = vec2(pose.pos.x, height_m * 0.36);
+    let cam = Camera2D {
+        target: center,
+        zoom: vec2(2.0 / width_m, -2.0 / height_m),
+        viewport: Some((
+            sx as i32,
+            (screen_height() - sy - sh) as i32,
+            sw as i32,
+            sh as i32,
+        )),
+        ..Default::default()
+    };
+    set_camera(&cam);
+    let x0 = center.x - width_m;
+    draw_rectangle(x0, -2.0, width_m * 2.0, 2.0, pal::rgb(122, 78, 46));
+    draw_line(
+        x0,
+        0.0,
+        x0 + width_m * 2.0,
+        0.0,
+        0.03,
+        pal::rgb(214, 168, 112),
+    );
+    for i in 0..8 {
+        let gx = (center.x - 2.0).floor() + i as f32 * 0.5;
+        draw_line(gx, 0.0, gx, -0.06, 0.01, pal::rgba(255, 255, 255, 120));
+    }
+    render::draw_bike(pose, setup, style);
+    if let Some(c) = cog {
         draw_circle(c.x, c.y, 0.045, pal::rgb(255, 255, 255));
         draw_circle(c.x, c.y, 0.03, pal::rgb(20, 20, 20));
-        set_default_camera();
     }
+    set_default_camera();
 }

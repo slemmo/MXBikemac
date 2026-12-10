@@ -131,8 +131,13 @@ fn torque_shape(rpm: f32) -> f32 {
 
 impl BikeSim {
     pub fn new(setup: &BikeSetup, track: &Track, x: f32) -> BikeSim {
+        Self::with_rider(setup, track, x, RIDER_MASS)
+    }
+
+    /// Build a bike carrying a rider of the given weight (kg).
+    pub fn with_rider(setup: &BikeSetup, track: &Track, x: f32, rider_mass: f32) -> BikeSim {
         let s = setup.clone().sanitized();
-        let mass = s.frame_mass + RIDER_MASS;
+        let mass = s.frame_mass + rider_mass.clamp(30.0, 200.0);
         let wb = 0.5 * (s.front_distance + s.rear_distance);
         let inertia = mass * (0.11 + 0.32 * wb * wb + 0.15 * (s.front_height + s.rear_height));
         let rake = s.rake_deg.to_radians();
@@ -804,5 +809,36 @@ mod diag {
             }
             println!("  0-100 {:?} maxpitch {:.2}", t100, maxp);
         }
+    }
+}
+
+#[cfg(test)]
+mod big_power {
+    use super::*;
+
+    /// A 1000 hp bike must stay numerically stable (it will wheelie and spin).
+    #[test]
+    fn thousand_hp_is_stable() {
+        let t = Track::flat("flat", 3000.0);
+        let setup = BikeSetup {
+            power_hp: 1000.0,
+            ..BikeSetup::default()
+        };
+        let mut sim = BikeSim::new(&setup, &t, 10.0);
+        for _ in 0..(120 * 20) {
+            let (th, br) = autopilot(&sim, &t, 1.0);
+            sim.throttle = th;
+            sim.brake = br;
+            sim.tick(&t);
+            assert!(
+                sim.frame.pos.is_finite() && sim.frame.vel.length() < 200.0,
+                "blew up: {:?}",
+                sim.frame
+            );
+            if sim.crashed {
+                sim.remount(&t);
+            }
+        }
+        assert!(sim.frame.pos.x > 100.0);
     }
 }

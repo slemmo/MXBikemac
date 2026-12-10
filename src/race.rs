@@ -4,7 +4,7 @@ use crate::audio::Audio;
 use crate::bike::BikeSetup;
 use crate::physics::{BikeSim, Event, REDLINE_RPM, TICK};
 use crate::render::{self, BikeStyle, Pose, View};
-use crate::storage::{self, Ghost, GHOST_HZ};
+use crate::storage::{self, Ghost, Rider, Score, GHOST_HZ};
 use crate::track::Track;
 use crate::ui::{pal, Ui, VH, VW};
 use macroquad::prelude::*;
@@ -47,23 +47,36 @@ pub struct Race {
     flash: Option<(String, f32)>,
     /// Let the riding robot drive (used for automated screenshots).
     pub robot: bool,
+    pub rider: Rider,
+    show_ghost: bool,
+    /// Camera zoom (1 = normal, bigger = closer).
+    pub zoom: f32,
+    /// This track's top-ten list, and where the last run placed.
+    scores: Vec<Score>,
+    placed: Option<usize>,
 }
 
 impl Race {
     pub fn new(
         track: Track,
         setup: BikeSetup,
+        rider: Rider,
         auto_shift: bool,
         ghosts: bool,
         test_mode: bool,
     ) -> Race {
-        let mut sim = BikeSim::new(&setup, &track, track.start_x());
+        let mut sim = BikeSim::with_rider(&setup, &track, track.start_x(), rider.weight);
         sim.auto_shift = auto_shift;
         sim.gear = 0;
-        let ghost = if ghosts && !test_mode {
-            storage::load_ghost(&track)
-        } else {
+        let ghost = if test_mode {
             None
+        } else {
+            storage::load_ghost(&track)
+        };
+        let scores = if test_mode {
+            Vec::new()
+        } else {
+            storage::load_scores(&track)
         };
         let view = View {
             center: sim.frame.pos + vec2(4.0, 1.0),
@@ -92,6 +105,11 @@ impl Race {
             lap_splits: Vec::new(),
             flash: None,
             robot: std::env::var("MXBIKE_ROBOT").is_ok(),
+            rider,
+            show_ghost: ghosts,
+            zoom: 1.0,
+            scores,
+            placed: None,
         }
     }
 
@@ -138,6 +156,24 @@ impl Race {
         }
         if is_key_pressed(KeyCode::R) && !self.paused {
             self.restart();
+        }
+        // zoom: + / - keys or the scroll wheel
+        let mut z = 0.0;
+        if is_key_down(KeyCode::Equal) || is_key_down(KeyCode::KpAdd) {
+            z += 1.5 * dt;
+        }
+        if is_key_down(KeyCode::Minus) || is_key_down(KeyCode::KpSubtract) {
+            z -= 1.5 * dt;
+        }
+        let wheel = mouse_wheel().1;
+        if wheel.abs() > 0.0 {
+            z += 0.1 * wheel.signum();
+        }
+        if z != 0.0 {
+            self.zoom = (self.zoom * (1.0 + z)).clamp(0.4, 3.0);
+        }
+        if is_key_pressed(KeyCode::Key0) {
+            self.zoom = 1.0;
         }
         if is_key_pressed(KeyCode::T) {
             self.sim.auto_shift = !self.sim.auto_shift;
@@ -240,20 +276,17 @@ impl Race {
     }
 
     fn restart(&mut self) {
-        let auto = self.sim.auto_shift;
-        let ghosts = self.ghost.is_some();
-        let fresh = Race::new(
+        let mut fresh = Race::new(
             self.track.clone(),
             self.setup.clone(),
-            auto,
-            ghosts,
+            self.rider.clone(),
+            self.sim.auto_shift,
+            self.show_ghost,
             self.test_mode,
         );
-        let ghost = self.ghost.take();
+        fresh.zoom = self.zoom;
+        fresh.robot = self.robot;
         *self = fresh;
-        if ghost.is_some() {
-            self.ghost = ghost;
-        }
     }
 
     /// Run fixed physics ticks for this frame; returns the number of ticks.
@@ -329,6 +362,16 @@ impl Race {
                 storage::save_ghost(&self.track, &g);
                 self.ghost = Some(g);
             }
+            if !self.test_mode {
+                let score = Score {
+                    rider: self.rider.name.clone(),
+                    bike: self.setup.name.clone(),
+                    time,
+                    date: storage::today(),
+                };
+                self.placed = storage::add_score(&self.track, score);
+                self.scores = storage::load_scores(&self.track);
+            }
             self.phase = Phase::Finished {
                 time,
                 new_best: new_best && !self.test_mode,
@@ -357,7 +400,7 @@ impl Race {
             );
         let k = (dt * 4.0).min(1.0);
         self.view.center += (target - self.view.center) * k;
-        let w = (16.0 + speed * 0.4).clamp(16.0, 34.0);
+        let w = (16.0 + speed * 0.4).clamp(16.0, 34.0) / self.zoom;
         self.view.width += (w - self.view.width) * (dt * 1.5).min(1.0);
     }
 
@@ -366,7 +409,7 @@ impl Race {
         render::draw_backdrop(&self.view);
         set_camera(&self.view.camera());
         render::draw_track_markers(&self.track, &self.view);
-        if let Some(g) = &self.ghost {
+        if let Some(g) = self.ghost.as_ref().filter(|_| self.show_ghost) {
             let t = match self.phase {
                 Phase::Countdown(_) => 0.0,
                 Phase::Running => self.time + self.accum,
@@ -380,7 +423,7 @@ impl Race {
         render::draw_bike(
             &self.display_pose(),
             &self.setup,
-            &BikeStyle::for_setup(&self.setup),
+            &BikeStyle::new(&self.setup, &self.rider),
         );
         set_default_camera();
     }
@@ -494,7 +537,7 @@ impl Race {
                     pal::ACCENT,
                 );
                 ui.text_centered(
-                    "Pointer high = gas, low = brake.  Or Up/Down keys.  T: gearbox  R: restart  Esc: pause",
+                    "Pointer high = gas, low = brake.  Or Up/Down keys.  +/- or wheel: zoom   T: gearbox  R: restart  Esc: pause",
                     VW * 0.5,
                     VH * 0.5,
                     18.0,
@@ -512,39 +555,42 @@ impl Race {
                 }
             }
             Phase::Finished { time, new_best } => {
-                ui.panel(VW * 0.5 - 220.0, 170.0, 440.0, 280.0);
-                ui.text_centered("Finished", VW * 0.5, 210.0, 36.0, pal::ACCENT);
-                ui.text_centered(&fmt_time(time), VW * 0.5, 270.0, 56.0, pal::TEXT);
-                if new_best {
-                    ui.text_centered(
-                        "New best time! Your ghost will race you next time.",
-                        VW * 0.5,
-                        320.0,
-                        18.0,
+                let cx = VW * 0.5 - 240.0;
+                ui.panel(cx - 220.0, 170.0, 440.0, 300.0);
+                ui.text_centered("Finished", cx, 210.0, 36.0, pal::ACCENT);
+                ui.text_centered(&fmt_time(time), cx, 270.0, 56.0, pal::TEXT);
+                let line = if self.test_mode {
+                    ("Test ride: times are not saved.".to_string(), pal::TEXT_DIM)
+                } else if new_best {
+                    (
+                        "New track record! Your ghost will race you next time.".to_string(),
                         pal::TEAL,
-                    );
-                } else if self.test_mode {
-                    ui.text_centered(
-                        "Test ride: times are not saved.",
-                        VW * 0.5,
-                        320.0,
-                        18.0,
+                    )
+                } else if let Some(p) = self.placed {
+                    (format!("#{} in the top ten", p), pal::TEAL)
+                } else {
+                    (
+                        "Not fast enough for the top ten this time.".to_string(),
                         pal::TEXT_DIM,
-                    );
-                } else if let Some(b) = self.best_time() {
-                    ui.text_centered(
-                        &format!("Best: {}", fmt_time(b)),
-                        VW * 0.5,
-                        320.0,
-                        18.0,
-                        pal::TEXT_DIM,
-                    );
-                }
-                if ui.button(VW * 0.5 - 200.0, 380.0, 190.0, 46.0, "Race again") {
+                    )
+                };
+                ui.text_centered(&line.0, cx, 320.0, 18.0, line.1);
+                if ui.button(cx - 200.0, 400.0, 190.0, 46.0, "Race again") {
                     self.restart();
                 }
-                if ui.button(VW * 0.5 + 10.0, 380.0, 190.0, 46.0, "Done") {
+                if ui.button(cx + 10.0, 400.0, 190.0, 46.0, "Done") {
                     action = Some(RaceAction::Exit);
+                }
+                if !self.test_mode {
+                    draw_top_ten(
+                        ui,
+                        VW * 0.5 + 30.0,
+                        170.0,
+                        440.0,
+                        &self.track.name,
+                        &self.scores,
+                        self.placed,
+                    );
                 }
             }
             Phase::Dnf => {
@@ -586,4 +632,51 @@ pub fn fmt_time(t: f32) -> String {
     let m = (t / 60.0).floor() as i32;
     let s = t - m as f32 * 60.0;
     format!("{}:{:05.2}", m, s)
+}
+
+/// A track's top-ten list in a panel; `highlight` is a 1-based place to mark.
+pub fn draw_top_ten(
+    ui: &mut Ui,
+    x: f32,
+    y: f32,
+    w: f32,
+    track_name: &str,
+    scores: &[Score],
+    highlight: Option<usize>,
+) {
+    let h = 64.0 + 10.0 * 30.0;
+    ui.panel(x, y, w, h);
+    ui.text(
+        &format!("Top ten: {}", track_name),
+        x + 18.0,
+        y + 34.0,
+        20.0,
+        pal::ACCENT,
+    );
+    if scores.is_empty() {
+        ui.text(
+            "No times yet. Be the first!",
+            x + 18.0,
+            y + 74.0,
+            16.0,
+            pal::TEXT_DIM,
+        );
+    }
+    for (i, sc) in scores.iter().enumerate().take(10) {
+        let ry = y + 56.0 + i as f32 * 30.0;
+        if highlight == Some(i + 1) {
+            ui.fill(x + 6.0, ry, w - 12.0, 28.0, pal::ACCENT_DIM);
+        }
+        let c = if i == 0 { pal::ACCENT } else { pal::TEXT };
+        ui.text(
+            &format!("{:>2}.", i + 1),
+            x + 16.0,
+            ry + 20.0,
+            16.0,
+            pal::TEXT_DIM,
+        );
+        ui.text(&sc.rider, x + 52.0, ry + 20.0, 16.0, c);
+        ui.text(&sc.bike, x + 200.0, ry + 20.0, 13.0, pal::TEXT_DIM);
+        ui.text_right(&fmt_time(sc.time), x + w - 16.0, ry + 20.0, 16.0, c);
+    }
 }

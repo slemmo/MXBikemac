@@ -2,7 +2,7 @@
 
 use crate::bike::BikeSetup;
 use crate::physics::{rot, BikeSim, HEAD_RADIUS, RIDER_HEAD, RIDER_HIP, RIDER_SHOULDER};
-use crate::storage::Ghost;
+use crate::storage::{Ghost, Rider};
 use crate::track::Track;
 use crate::ui::pal;
 use macroquad::color::hsl_to_rgb;
@@ -310,14 +310,16 @@ impl Pose {
 pub struct BikeStyle {
     pub body: Color,
     pub jersey: Color,
+    pub helmet: Color,
     pub alpha: f32,
 }
 
 impl BikeStyle {
-    pub fn for_setup(setup: &BikeSetup) -> BikeStyle {
+    pub fn new(setup: &BikeSetup, rider: &Rider) -> BikeStyle {
         BikeStyle {
             body: hsl_to_rgb(setup.color_hue, 0.85, 0.55),
-            jersey: hsl_to_rgb((setup.color_hue + 0.5).fract(), 0.6, 0.45),
+            jersey: hsl_to_rgb(rider.jersey_hue, 0.65, 0.47),
+            helmet: hsl_to_rgb(rider.helmet_hue, 0.8, 0.55),
             alpha: 1.0,
         }
     }
@@ -325,6 +327,7 @@ impl BikeStyle {
         BikeStyle {
             body: pal::rgb(140, 220, 255),
             jersey: pal::rgb(140, 220, 255),
+            helmet: pal::rgb(140, 220, 255),
             alpha: 0.38,
         }
     }
@@ -514,19 +517,14 @@ fn draw_rider_on_bike(w: &dyn Fn(Vec2) -> Vec2, bar: Vec2, style: &BikeStyle) {
 
 fn draw_helmet(p: Vec2, fwd: Vec2, style: &BikeStyle) {
     let a = style.alpha;
-    draw_circle(
-        p.x,
-        p.y,
-        HEAD_RADIUS,
-        with_alpha(pal::rgb(245, 245, 245), a),
-    );
+    draw_circle(p.x, p.y, HEAD_RADIUS, with_alpha(style.helmet, a));
     let up = vec2(-fwd.y, fwd.x);
     // stripe and visor
     thick(
         p - fwd * 0.10 + up * 0.08,
         p + fwd * 0.08 + up * 0.10,
         0.04,
-        with_alpha(style.body, a),
+        with_alpha(pal::rgb(245, 245, 245), a),
     );
     let v = p + fwd * 0.08 + up * 0.01;
     thick(
@@ -539,7 +537,7 @@ fn draw_helmet(p: Vec2, fwd: Vec2, style: &BikeStyle) {
         p + fwd * 0.09 + up * 0.12,
         p + fwd * 0.22 + up * 0.10,
         0.035,
-        with_alpha(style.body, a),
+        with_alpha(style.helmet, a),
     );
 }
 
