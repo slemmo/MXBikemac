@@ -4,6 +4,7 @@ use crate::audio::Audio;
 use crate::bike::BikeSetup;
 use crate::physics::{BikeSim, Event, REDLINE_RPM, TICK};
 use crate::render::{self, BikeStyle, Pose, View};
+use crate::roost::Roost;
 use crate::storage::{self, Ghost, Rider, Score, GHOST_HZ};
 use crate::track::Track;
 use crate::ui::{pal, Ui, VH, VW};
@@ -54,6 +55,8 @@ pub struct Race {
     /// This track's top-ten list, and where the last run placed.
     scores: Vec<Score>,
     placed: Option<usize>,
+    /// Dirt thrown up by wheelspin.
+    roost: Roost,
 }
 
 impl Race {
@@ -111,6 +114,7 @@ impl Race {
             zoom: 1.0,
             scores,
             placed: None,
+            roost: Roost::new(),
         }
     }
 
@@ -298,6 +302,7 @@ impl Race {
         while self.accum >= TICK && n < 24 {
             self.prev_pose = Pose::from_sim(&self.sim);
             self.sim.tick(&self.track);
+            self.roost.tick(&self.sim, &self.track, TICK);
             self.accum -= TICK;
             n += 1;
             if matches!(self.phase, Phase::Running) {
@@ -422,6 +427,7 @@ impl Race {
             }
         }
         render::draw_terrain(&self.track, &self.view);
+        self.roost.draw();
         render::draw_bike(
             &self.display_pose(),
             &self.setup,

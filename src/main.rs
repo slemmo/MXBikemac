@@ -4,9 +4,11 @@
 mod audio;
 mod bike;
 mod editor;
+mod grip;
 mod physics;
 mod race;
 mod render;
+mod roost;
 mod storage;
 mod track;
 mod tune;

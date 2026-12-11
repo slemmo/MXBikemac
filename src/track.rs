@@ -4,6 +4,7 @@
 //! number of laps. Open tracks (hill climbs, drag strips) are raced once,
 //! from start to the finish near the far end.
 
+use crate::grip::Surface;
 use macroquad::math::{vec2, Vec2};
 use serde::{Deserialize, Serialize};
 
@@ -91,6 +92,12 @@ impl Track {
         let a = self.sample(i);
         let b = self.sample(i + 1);
         a + (b - a) * t
+    }
+
+    /// Ground material at distance x. Every track is dirt for now; this is
+    /// where per-section surfaces (mud, sand, rock...) would be looked up.
+    pub fn surface_at(&self, _x: f32) -> Surface {
+        Surface::Dirt
     }
 
     pub fn slope_angle(&self, x: f32) -> f32 {

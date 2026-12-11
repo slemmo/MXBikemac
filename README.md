@@ -40,7 +40,7 @@ Needs macOS 11+ and the Xcode command line tools (`xcode-select --install`).
 | **+ / −** or scroll wheel | Zoom the camera in and out (**0** resets) |
 | **R** | Restart · **Esc** pause/quit |
 
-In the air, the throttle steers the bike: more gas spins the rear wheel up and lifts the nose; backing off (or braking) drops it. Pin it from a standstill and you'll loop out. Beat your best time and your run is saved as a ghost you race next time.
+In the air, the throttle steers the bike: more gas spins the rear wheel up and lifts the nose; backing off (or braking) drops it. Pin it from a standstill and the rear tire just spins and throws dirt; on dirt, feathering the throttle to keep the tire hooked up gets you going faster, and up steep hills it's the only way to the top. Hook up too well on a climb and you'll loop out. Beat your best time and your run is saved as a ghost you race next time.
 
 ## Riders and top tens
 Under **Rider** you create riders with a name, a weight (heavier riders accelerate slower and are harder to lift, but sit more planted) and jersey and helmet colours. Every finished race goes into that track's **top ten**, shown after the race and under **Top Ten** in the menu.
@@ -73,9 +73,9 @@ Meadow Loop, Tabletop Valley, Whoop Alley, Cliffhanger, Quarry Climb (hill climb
 
 ## Tech
 * **Rust + [macroquad](https://macroquad.rs)**: one codebase that builds natively for Apple Silicon and also for Windows/Linux, so the Windows version can share it.
-* Custom 2D physics (`src/physics.rs`): rigid frame plus two wheels on spring/damper suspension with travel limits, tire friction impulses, an engine with torque curve, clutch and gearbox, and engine reaction torque, which is what makes in-air throttle control work.
+* Custom 2D physics (`src/physics.rs`): rigid frame plus two wheels on spring/damper suspension with travel limits, tire friction impulses with a slip curve (`src/grip.rs`: grip peaks at a little slip and drops when the wheel spins; set per surface and tire, only dirt and a knobby tire for now), an engine with torque curve, clutch and gearbox, and engine reaction torque, which is what makes in-air throttle control work.
 * All sound is synthesized at startup (`src/audio.rs`); no audio files.
-* `cargo test` checks the physics (settling, acceleration, wheelies, in-air rotation, crashes) and has a robot rider finish every built-in track.
+* `cargo test` checks the physics (settling, acceleration, wheelspin, feathering vs full throttle, wheelies, in-air rotation, crashes) and has a robot rider finish every built-in track.
 
 ## Licence
 MX Bike is free software. The **code** is licensed under the [GNU General Public License v3.0 or later](LICENSE): you can use, share and change it, and anything you release from it must stay free and open source under the same licence. The **game content** (built-in tracks, icon, screenshots, bike presets and sounds) is licensed under [CC BY 4.0](LICENSE-ASSETS.md).
