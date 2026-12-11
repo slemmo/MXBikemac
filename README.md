@@ -23,8 +23,8 @@ A side-view dirt bike physics game for macOS (Apple Silicon), with a full **bike
 # one-time: install Rust
 curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh
 
-git clone https://github.com/slemmo/dirtbikemodernmac.git
-cd dirtbikemodernmac
+git clone https://github.com/slemmo/mxbikemac.git
+cd mxbikemac
 cargo run --release              # play straight away
 ./scripts/build_mac_app.sh       # or build dist/MX Bike.app
 ```
