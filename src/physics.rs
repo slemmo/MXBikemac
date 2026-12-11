@@ -109,6 +109,9 @@ pub struct BikeSim {
     /// 0 = neutral, 1..=n gears.
     pub gear: usize,
     pub auto_shift: bool,
+    /// Keep the gearbox in neutral (used before the start so the automatic
+    /// gearbox can't engage first gear and creep over the line).
+    pub hold_neutral: bool,
     pub engine_on: bool,
     pub rpm: f32,
     pub throttle: f32,
@@ -198,6 +201,7 @@ impl BikeSim {
             setup: s,
             gear: 1,
             auto_shift: true,
+            hold_neutral: false,
             engine_on: true,
             rpm: IDLE_RPM,
             throttle: 0.0,
@@ -353,7 +357,9 @@ impl BikeSim {
 
     fn auto_shift_logic(&mut self) {
         if self.gear == 0 {
-            self.gear = 1;
+            if !self.hold_neutral {
+                self.gear = 1;
+            }
             return;
         }
         if self.shift_timer > 0.0 || self.since_shift < 0.5 {
@@ -753,6 +759,42 @@ mod tests {
             a.frame.angle,
             b.frame.angle
         );
+    }
+
+    #[test]
+    fn no_creeping_before_the_start() {
+        // Countdown: automatic gearbox, neutral held, brakes on, full throttle.
+        let t = flat();
+        let setup = BikeSetup {
+            power_hp: 1000.0,
+            ..BikeSetup::default()
+        };
+        let mut sim = BikeSim::new(&setup, &t, 10.0);
+        sim.auto_shift = true;
+        sim.gear = 0;
+        sim.hold_neutral = true;
+        let x0 = sim.frame.pos.x;
+        for _ in 0..(120 * 3) {
+            sim.throttle = 1.0;
+            sim.brake = 1.0;
+            sim.tick(&t);
+        }
+        assert_eq!(sim.gear, 0);
+        assert!(
+            (sim.frame.pos.x - x0).abs() < 0.05,
+            "moved {}",
+            sim.frame.pos.x - x0
+        );
+        assert!(
+            sim.rpm > 8000.0,
+            "engine should still rev in neutral: {}",
+            sim.rpm
+        );
+        // After GO the automatic gearbox engages first gear.
+        sim.hold_neutral = false;
+        sim.brake = 0.0;
+        sim.tick(&t);
+        assert_eq!(sim.gear, 1);
     }
 
     #[test]

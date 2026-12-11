@@ -68,6 +68,7 @@ impl Race {
         let mut sim = BikeSim::with_rider(&setup, &track, track.start_x(), rider.weight);
         sim.auto_shift = auto_shift;
         sim.gear = 0;
+        sim.hold_neutral = true;
         let ghost = if test_mode {
             None
         } else {
@@ -215,6 +216,7 @@ impl Race {
                     if nt <= 0.0 {
                         audio.go();
                         self.phase = Phase::Running;
+                        self.sim.hold_neutral = false;
                         self.sim.gear = if self.sim.auto_shift { 1 } else { 0 };
                         if !self.sim.auto_shift {
                             self.flash =
