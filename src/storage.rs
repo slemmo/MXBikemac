@@ -87,37 +87,6 @@ pub fn copy_game_files(from: &Path, to: &Path) -> usize {
     n
 }
 
-/// A OneDrive folder on this computer, if one is found.
-pub fn onedrive_dir() -> Option<PathBuf> {
-    for var in ["OneDrive", "OneDriveConsumer", "OneDriveCommercial"] {
-        if let Ok(p) = std::env::var(var) {
-            let p = PathBuf::from(p);
-            if p.is_dir() {
-                return Some(p);
-            }
-        }
-    }
-    let home = dirs::home_dir()?;
-    // macOS File Provider location, then the classic one
-    if let Ok(rd) = fs::read_dir(home.join("Library").join("CloudStorage")) {
-        let mut found: Vec<PathBuf> = rd
-            .flatten()
-            .map(|e| e.path())
-            .filter(|p| {
-                p.file_name()
-                    .map(|n| n.to_string_lossy().starts_with("OneDrive"))
-                    .unwrap_or(false)
-            })
-            .collect();
-        found.sort();
-        if let Some(p) = found.into_iter().next() {
-            return Some(p);
-        }
-    }
-    let classic = home.join("OneDrive");
-    classic.is_dir().then_some(classic)
-}
-
 /// Ask the user for a folder with the system's folder picker.
 pub fn pick_folder() -> Option<PathBuf> {
     #[cfg(any(target_os = "macos", target_os = "windows"))]

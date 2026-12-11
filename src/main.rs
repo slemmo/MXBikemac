@@ -841,31 +841,16 @@ impl App {
             15.0,
             pal::TEXT,
         );
-        let onedrive = storage::onedrive_dir();
         let mut choose = None;
         if cfg!(any(target_os = "macos", target_os = "windows"))
-            && ui.button(x, 464.0, 170.0, 40.0, "Choose folder...")
+            && ui.button(x, 464.0, 250.0, 40.0, "Choose folder...")
         {
             if let Some(p) = storage::pick_folder() {
                 choose = Some(Some(p));
             }
         }
-        if let Some(od) = &onedrive {
-            if ui.button(x + 175.0, 464.0, 170.0, 40.0, "Use OneDrive") {
-                choose = Some(Some(od.join("MX Bike")));
-            }
-        }
-        if ui.button(x + 350.0, 464.0, 170.0, 40.0, "Use default") {
+        if ui.button(x + 270.0, 464.0, 250.0, 40.0, "Use default") {
             choose = Some(None);
-        }
-        if onedrive.is_none() {
-            ui.text(
-                "(No OneDrive folder found on this computer.)",
-                x,
-                522.0,
-                13.0,
-                pal::TEXT_DIM,
-            );
         }
         let msg = self.status.as_ref().map(|(m, _)| m.clone());
         if let Some(m) = msg {
