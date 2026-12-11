@@ -219,6 +219,13 @@ impl Track {
     }
 }
 
+fn is_reserved_windows_name(s: &str) -> bool {
+    matches!(s, "con" | "prn" | "aux" | "nul")
+        || ((s.starts_with("com") || s.starts_with("lpt"))
+            && s.len() == 4
+            && matches!(s.as_bytes()[3], b'1'..=b'9'))
+}
+
 pub fn sanitize(s: &str) -> String {
     let out: String = s
         .chars()
@@ -233,6 +240,9 @@ pub fn sanitize(s: &str) -> String {
     let out = out.trim_matches('_').to_string();
     if out.is_empty() {
         "untitled".into()
+    } else if is_reserved_windows_name(&out) {
+        // Windows can't create files called con.json, nul.json and so on.
+        format!("{out}_")
     } else {
         out
     }
@@ -249,6 +259,16 @@ mod tests {
         assert!((c.depth - 0.05).abs() < 1e-4);
         assert!((c.normal.y - 1.0).abs() < 1e-4);
         assert!(t.circle_contact(vec2(10.0, 0.5), 0.35).is_none());
+    }
+
+    #[test]
+    fn reserved_windows_names_get_suffix() {
+        assert_eq!(sanitize("CON"), "con_");
+        assert_eq!(sanitize("Com1"), "com1_");
+        assert_eq!(sanitize("lpt9"), "lpt9_");
+        assert_eq!(sanitize("com10"), "com10");
+        assert_eq!(sanitize("Console"), "console");
+        assert_eq!(sanitize("My Track!"), "my_track");
     }
 
     #[test]
