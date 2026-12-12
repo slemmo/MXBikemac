@@ -237,6 +237,14 @@ impl Physics {
     pub fn is_modern(self) -> bool {
         self == Physics::Modern
     }
+
+    /// Tag shown next to a result: (Cl) Classic, (M) Modern.
+    pub fn tag(self) -> &'static str {
+        match self {
+            Physics::Classic => "(Cl)",
+            Physics::Modern => "(M)",
+        }
+    }
 }
 
 impl Default for Settings {
@@ -325,6 +333,9 @@ pub struct Score {
     pub time: f32,
     /// YYYY-MM-DD
     pub date: String,
+    /// Physics the time was set with. Times saved before the switch existed
+    /// were all Classic.
+    pub physics: Physics,
 }
 
 impl Default for Score {
@@ -334,6 +345,7 @@ impl Default for Score {
             bike: String::new(),
             time: 0.0,
             date: String::new(),
+            physics: Physics::Classic,
         }
     }
 }
@@ -393,6 +405,24 @@ pub fn today() -> String {
 mod tests {
     use super::*;
     use crate::physics::{autopilot, BikeSim, TICK};
+
+    #[test]
+    fn scores_remember_physics() {
+        // a score saved before the physics switch reads as Classic
+        let old: Score =
+            serde_json::from_str(r#"{"rider":"A","bike":"B","time":12.5,"date":"2026-12-01"}"#)
+                .unwrap();
+        assert_eq!(old.physics, Physics::Classic);
+        let new = Score {
+            physics: Physics::Modern,
+            ..old.clone()
+        };
+        let j = serde_json::to_string(&new).unwrap();
+        assert!(j.contains(r#""physics":"modern""#), "{}", j);
+        assert_eq!(serde_json::from_str::<Score>(&j).unwrap(), new);
+        assert_eq!(Physics::Classic.tag(), "(Cl)");
+        assert_eq!(Physics::Modern.tag(), "(M)");
+    }
 
     #[test]
     fn top_ten_keeps_ten_fastest() {

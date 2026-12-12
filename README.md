@@ -48,7 +48,7 @@ Default keys are below; every key can be changed under **Options → Keyboard co
 In the air, the throttle steers the bike: more gas spins the rear wheel up and lifts the nose; backing off (or braking) drops it. Leaning back also lifts the nose and leaning forward drops it; on the ground, leaning forward keeps the front down on climbs and leaning back helps wheelies. In Modern physics, pin it from a standstill and the rear tire just spins and throws dirt; on dirt, feathering the throttle to keep the tire hooked up gets you going faster, and up steep hills it's the only way to the top. Hook up too well on a climb and you'll loop out. Beat your best time and your run is saved as a ghost you race next time.
 
 ## Riders and top tens
-Under **Rider** you create riders with a name, a weight (heavier riders accelerate slower and are harder to lift, but sit more planted) and jersey and helmet colours. Every finished race goes into that track's **top ten**, shown after the race and under **Top Ten** in the menu.
+Under **Rider** you create riders with a name, a weight (heavier riders accelerate slower and are harder to lift, but sit more planted) and jersey and helmet colours. Every finished race goes into that track's **top ten**, shown after the race and under **Top Ten** in the menu. Each time is tagged **(Cl)** or **(M)** to show whether it was set with Classic or Modern physics (times from before the physics switch count as Classic).
 
 ## Bike Builder
 Every property of the bike can be tuned with live feedback: the preview bike sits on its suspension so you can see sag change, and **Drop Test** drops it to show damping.

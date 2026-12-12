@@ -6,7 +6,7 @@ use crate::controls::{Action, Controls};
 use crate::physics::{BikeSim, Event, REDLINE_RPM, TICK};
 use crate::render::{self, BikeStyle, Pose, View};
 use crate::roost::Roost;
-use crate::storage::{self, Ghost, Rider, Score, GHOST_HZ};
+use crate::storage::{self, Ghost, Physics, Rider, Score, GHOST_HZ};
 use crate::track::Track;
 use crate::ui::{pal, Ui, VH, VW};
 use macroquad::prelude::*;
@@ -401,6 +401,11 @@ impl Race {
                     bike: self.setup.name.clone(),
                     time,
                     date: storage::today(),
+                    physics: if self.sim.modern {
+                        Physics::Modern
+                    } else {
+                        Physics::Classic
+                    },
                 };
                 self.placed = storage::add_score(&self.track, score);
                 self.scores = storage::load_scores(&self.track);
@@ -726,6 +731,14 @@ pub fn draw_top_ten(
         );
         ui.text(&sc.rider, x + 52.0, ry + 20.0, 16.0, c);
         ui.text(&sc.bike, x + 200.0, ry + 20.0, 13.0, pal::TEXT_DIM);
-        ui.text_right(&fmt_time(sc.time), x + w - 16.0, ry + 20.0, 16.0, c);
+        ui.text_right(&fmt_time(sc.time), x + w - 52.0, ry + 20.0, 16.0, c);
+        // how the time was set: (Cl) Classic or (M) Modern physics
+        ui.text_right(
+            sc.physics.tag(),
+            x + w - 14.0,
+            ry + 20.0,
+            14.0,
+            pal::TEXT_DIM,
+        );
     }
 }
