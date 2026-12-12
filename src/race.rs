@@ -207,12 +207,13 @@ impl Race {
 
         let (throttle, brake) = if self.robot {
             // screenshot hook: MXBIKE_LEAN=-1..1 holds a lean for the robot
-            if let Some(l) = std::env::var("MXBIKE_LEAN")
+            self.sim.lean_input = match std::env::var("MXBIKE_LEAN")
                 .ok()
                 .and_then(|v| v.parse().ok())
             {
-                self.sim.lean_input = l;
-            }
+                Some(l) => l,
+                None => crate::physics::autopilot_lean(&self.sim, &self.track),
+            };
             crate::physics::autopilot(&self.sim, &self.track, 0.8)
         } else {
             self.read_input(dt)

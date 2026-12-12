@@ -96,6 +96,7 @@ impl Demo {
         self.accum += dt;
         while self.accum >= TICK {
             let (t, b) = autopilot(&self.sim, &self.track, 0.75);
+            self.sim.lean_input = physics::autopilot_lean(&self.sim, &self.track);
             self.sim.throttle = t;
             self.sim.brake = b;
             self.prev = Pose::from_sim(&self.sim);

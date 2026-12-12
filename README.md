@@ -43,7 +43,7 @@ Default keys are below; every key can be changed under **Options → Keyboard co
 | **+ / −** or scroll wheel | Zoom the camera in and out (**0** resets) |
 | **R** | Restart · **P** or **Esc** pause/quit |
 
-**Physics** (Options): **Modern physics** has slip-based tire grip, so the rear wheel can spin and throw dirt, and lets the rider lean. **Classic physics** is the original model: steady grip, no wheelspin and no lean.
+**Physics** (Options): **Modern physics** has slip-based tire grip (50% grippier than the base dirt curve), so the rear wheel can spin and throw dirt, and lets the rider lean. **Classic physics** is the original model: steady grip, no wheelspin and no lean.
 
 In the air, the throttle steers the bike: more gas spins the rear wheel up and lifts the nose; backing off (or braking) drops it. Leaning back also lifts the nose and leaning forward drops it; on the ground, leaning forward keeps the front down on climbs and leaning back helps wheelies. In Modern physics, pin it from a standstill and the rear tire just spins and throws dirt; on dirt, feathering the throttle to keep the tire hooked up gets you going faster, and up steep hills it's the only way to the top. Hook up too well on a climb and you'll loop out. Beat your best time and your run is saved as a ghost you race next time.
 

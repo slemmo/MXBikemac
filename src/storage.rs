@@ -507,6 +507,7 @@ mod tests {
             let mut crash_timer = 0.0;
             while sim.frame.pos.x < track.finish_x() && t < 400.0 {
                 let (th, br) = autopilot(&sim, &track, 0.85);
+                sim.lean_input = crate::physics::autopilot_lean(&sim, &track);
                 sim.throttle = th;
                 sim.brake = br;
                 sim.tick(&track);
