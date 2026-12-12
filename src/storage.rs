@@ -8,6 +8,7 @@
 //! portable names, so the same folder works on both systems.
 
 use crate::bike::BikeSetup;
+use crate::controls::Controls;
 use crate::track::{sanitize, Track};
 use serde::{Deserialize, Serialize};
 use std::fs;
@@ -216,6 +217,34 @@ pub struct Settings {
     pub race_zoom: f32,
     /// Game files folder chosen by the player (None = default).
     pub data_folder: Option<String>,
+    /// Classic or Modern (wheelspin, rider lean) physics.
+    pub physics: Physics,
+    /// Keyboard bindings.
+    pub controls: Controls,
+}
+
+/// Which physics model races use.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Physics {
+    /// The original model: constant tire grip, no rider lean.
+    Classic,
+    /// Slip-based tire grip with wheelspin and roost, plus rider lean.
+    Modern,
+}
+
+impl Physics {
+    pub fn is_modern(self) -> bool {
+        self == Physics::Modern
+    }
+
+    /// Tag shown next to a result: (Cl) Classic, (M) Modern.
+    pub fn tag(self) -> &'static str {
+        match self {
+            Physics::Classic => "(Cl)",
+            Physics::Modern => "(M)",
+        }
+    }
 }
 
 impl Default for Settings {
@@ -230,6 +259,8 @@ impl Default for Settings {
             rider: "Rider".into(),
             race_zoom: 1.0,
             data_folder: None,
+            physics: Physics::Modern,
+            controls: Controls::default(),
         }
     }
 }
@@ -302,6 +333,9 @@ pub struct Score {
     pub time: f32,
     /// YYYY-MM-DD
     pub date: String,
+    /// Physics the time was set with. Times saved before the switch existed
+    /// were all Classic.
+    pub physics: Physics,
 }
 
 impl Default for Score {
@@ -311,6 +345,7 @@ impl Default for Score {
             bike: String::new(),
             time: 0.0,
             date: String::new(),
+            physics: Physics::Classic,
         }
     }
 }
@@ -370,6 +405,24 @@ pub fn today() -> String {
 mod tests {
     use super::*;
     use crate::physics::{autopilot, BikeSim, TICK};
+
+    #[test]
+    fn scores_remember_physics() {
+        // a score saved before the physics switch reads as Classic
+        let old: Score =
+            serde_json::from_str(r#"{"rider":"A","bike":"B","time":12.5,"date":"2026-12-01"}"#)
+                .unwrap();
+        assert_eq!(old.physics, Physics::Classic);
+        let new = Score {
+            physics: Physics::Modern,
+            ..old.clone()
+        };
+        let j = serde_json::to_string(&new).unwrap();
+        assert!(j.contains(r#""physics":"modern""#), "{}", j);
+        assert_eq!(serde_json::from_str::<Score>(&j).unwrap(), new);
+        assert_eq!(Physics::Classic.tag(), "(Cl)");
+        assert_eq!(Physics::Modern.tag(), "(M)");
+    }
 
     #[test]
     fn top_ten_keeps_ten_fastest() {
@@ -454,6 +507,7 @@ mod tests {
             let mut crash_timer = 0.0;
             while sim.frame.pos.x < track.finish_x() && t < 400.0 {
                 let (th, br) = autopilot(&sim, &track, 0.85);
+                sim.lean_input = crate::physics::autopilot_lean(&sim, &track);
                 sim.throttle = th;
                 sim.brake = br;
                 sim.tick(&track);

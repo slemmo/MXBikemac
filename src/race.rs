@@ -2,10 +2,11 @@
 
 use crate::audio::Audio;
 use crate::bike::BikeSetup;
+use crate::controls::{Action, Controls};
 use crate::physics::{BikeSim, Event, REDLINE_RPM, TICK};
 use crate::render::{self, BikeStyle, Pose, View};
 use crate::roost::Roost;
-use crate::storage::{self, Ghost, Rider, Score, GHOST_HZ};
+use crate::storage::{self, Ghost, Physics, Rider, Score, GHOST_HZ};
 use crate::track::Track;
 use crate::ui::{pal, Ui, VH, VW};
 use macroquad::prelude::*;
@@ -57,6 +58,8 @@ pub struct Race {
     placed: Option<usize>,
     /// Dirt thrown up by wheelspin.
     roost: Roost,
+    /// Keyboard bindings.
+    pub controls: Controls,
 }
 
 impl Race {
@@ -115,6 +118,7 @@ impl Race {
             scores,
             placed: None,
             roost: Roost::new(),
+            controls: Controls::default(),
         }
     }
 
@@ -129,9 +133,13 @@ impl Race {
             self.mouse_mode = true;
         }
         self.last_mouse = m;
-        let up = is_key_down(KeyCode::Up) || is_key_down(KeyCode::W);
-        let down =
-            is_key_down(KeyCode::Down) || is_key_down(KeyCode::S) || is_key_down(KeyCode::Space);
+        let c = &self.controls;
+        let up = c.down(Action::Throttle);
+        let down = c.down(Action::Brake);
+        // lean works with either the keyboard or the mouse for throttle
+        let lean_fwd = c.down(Action::LeanForward) as i32 as f32;
+        let lean_back = c.down(Action::LeanBack) as i32 as f32;
+        self.sim.lean_input = lean_fwd - lean_back;
         if up || down {
             self.mouse_mode = false;
         }
@@ -153,21 +161,22 @@ impl Race {
         let dt = get_frame_time().min(0.1);
         let mut action = RaceAction::None;
 
-        if is_key_pressed(KeyCode::Escape) || is_key_pressed(KeyCode::P) {
+        let c = self.controls.clone();
+        if is_key_pressed(KeyCode::Escape) || c.pressed(Action::Pause) {
             match self.phase {
                 Phase::Finished { .. } | Phase::Dnf => action = RaceAction::Exit,
                 _ => self.paused = !self.paused,
             }
         }
-        if is_key_pressed(KeyCode::R) && !self.paused {
+        if c.pressed(Action::Restart) && !self.paused {
             self.restart();
         }
         // zoom: + / - keys or the scroll wheel
         let mut z = 0.0;
-        if is_key_down(KeyCode::Equal) || is_key_down(KeyCode::KpAdd) {
+        if c.down(Action::ZoomIn) {
             z += 1.5 * dt;
         }
-        if is_key_down(KeyCode::Minus) || is_key_down(KeyCode::KpSubtract) {
+        if c.down(Action::ZoomOut) {
             z -= 1.5 * dt;
         }
         let wheel = mouse_wheel().1;
@@ -177,23 +186,34 @@ impl Race {
         if z != 0.0 {
             self.zoom = (self.zoom * (1.0 + z)).clamp(0.4, 3.0);
         }
-        if is_key_pressed(KeyCode::Key0) {
+        if c.pressed(Action::ZoomReset) {
             self.zoom = 1.0;
         }
-        if is_key_pressed(KeyCode::T) {
+        if c.pressed(Action::Gearbox) {
             self.sim.auto_shift = !self.sim.auto_shift;
             self.flash = Some((
                 if self.sim.auto_shift {
-                    "Automatic transmission"
+                    "Automatic transmission".into()
                 } else {
-                    "Manual: Right = up, Left = down"
-                }
-                .into(),
+                    format!(
+                        "Manual: {} = up, {} = down",
+                        c.describe(Action::ShiftUp),
+                        c.describe(Action::ShiftDown)
+                    )
+                },
                 2.0,
             ));
         }
 
         let (throttle, brake) = if self.robot {
+            // screenshot hook: MXBIKE_LEAN=-1..1 holds a lean for the robot
+            self.sim.lean_input = match std::env::var("MXBIKE_LEAN")
+                .ok()
+                .and_then(|v| v.parse().ok())
+            {
+                Some(l) => l,
+                None => crate::physics::autopilot_lean(&self.sim, &self.track),
+            };
             crate::physics::autopilot(&self.sim, &self.track, 0.8)
         } else {
             self.read_input(dt)
@@ -201,10 +221,10 @@ impl Race {
 
         if !self.paused {
             if !self.sim.auto_shift && matches!(self.phase, Phase::Running) {
-                if is_key_pressed(KeyCode::Right) || is_key_pressed(KeyCode::D) {
+                if c.pressed(Action::ShiftUp) {
                     self.sim.shift_up();
                 }
-                if is_key_pressed(KeyCode::Left) || is_key_pressed(KeyCode::A) {
+                if c.pressed(Action::ShiftDown) {
                     self.sim.shift_down();
                 }
             }
@@ -223,8 +243,13 @@ impl Race {
                         self.sim.hold_neutral = false;
                         self.sim.gear = if self.sim.auto_shift { 1 } else { 0 };
                         if !self.sim.auto_shift {
-                            self.flash =
-                                Some(("Neutral: press Right to select 1st gear".into(), 2.5));
+                            self.flash = Some((
+                                format!(
+                                    "Neutral: press {} to select 1st gear",
+                                    c.describe(Action::ShiftUp)
+                                ),
+                                2.5,
+                            ));
                         }
                     } else {
                         self.phase = Phase::Countdown(nt);
@@ -293,6 +318,8 @@ impl Race {
         );
         fresh.zoom = self.zoom;
         fresh.robot = self.robot;
+        fresh.controls = self.controls.clone();
+        fresh.sim.modern = self.sim.modern;
         *self = fresh;
     }
 
@@ -376,6 +403,11 @@ impl Race {
                     bike: self.setup.name.clone(),
                     time,
                     date: storage::today(),
+                    physics: if self.sim.modern {
+                        Physics::Modern
+                    } else {
+                        Physics::Classic
+                    },
                 };
                 self.placed = storage::add_score(&self.track, score);
                 self.scores = storage::load_scores(&self.track);
@@ -545,13 +577,28 @@ impl Race {
                     110.0,
                     pal::ACCENT,
                 );
+                let c = &self.controls;
                 ui.text_centered(
-                    "Pointer high = gas, low = brake.  Or Up/Down keys.  +/- or wheel: zoom   T: gearbox  R: restart  Esc: pause",
+                    &format!(
+                        "Pointer high = gas, low = brake.  Or keys: {} gas, {} brake.  Esc: pause",
+                        c.describe(Action::Throttle),
+                        c.describe(Action::Brake)
+                    ),
                     VW * 0.5,
                     VH * 0.5,
                     18.0,
                     pal::TEXT,
                 );
+                let lean = if self.sim.modern {
+                    format!(
+                        "Modern physics: {} lean forward, {} lean back.  Change keys in Options.",
+                        c.describe(Action::LeanForward),
+                        c.describe(Action::LeanBack)
+                    )
+                } else {
+                    "Classic physics (no rider lean).  Change physics and keys in Options.".into()
+                };
+                ui.text_centered(&lean, VW * 0.5, VH * 0.5 + 28.0, 16.0, pal::TEXT_DIM);
             }
             Phase::Running => {
                 if self.sim.crashed {
@@ -686,6 +733,14 @@ pub fn draw_top_ten(
         );
         ui.text(&sc.rider, x + 52.0, ry + 20.0, 16.0, c);
         ui.text(&sc.bike, x + 200.0, ry + 20.0, 13.0, pal::TEXT_DIM);
-        ui.text_right(&fmt_time(sc.time), x + w - 16.0, ry + 20.0, 16.0, c);
+        ui.text_right(&fmt_time(sc.time), x + w - 52.0, ry + 20.0, 16.0, c);
+        // how the time was set: (Cl) Classic or (M) Modern physics
+        ui.text_right(
+            sc.physics.tag(),
+            x + w - 14.0,
+            ry + 20.0,
+            14.0,
+            pal::TEXT_DIM,
+        );
     }
 }

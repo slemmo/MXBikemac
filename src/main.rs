@@ -3,6 +3,7 @@
 
 mod audio;
 mod bike;
+mod controls;
 mod editor;
 mod grip;
 mod physics;
@@ -16,13 +17,14 @@ mod ui;
 
 use audio::Audio;
 use bike::BikeSetup;
+use controls::{Action, ACTIONS, SLOTS};
 use editor::{Editor, EditorAction};
 use macroquad::color::hsl_to_rgb;
 use macroquad::prelude::*;
 use physics::{autopilot, BikeSim, TICK};
 use race::{draw_top_ten, fmt_time, Race, RaceAction};
 use render::{BikeStyle, Pose, View};
-use storage::{BikeEntry, Rider, Settings, TrackEntry};
+use storage::{BikeEntry, Physics, Rider, Settings, TrackEntry};
 use track::Track;
 use tune::{draw_bike_box, Tune, TuneAction};
 use ui::{pal, Ui, VH, VW};
@@ -53,6 +55,7 @@ enum Screen {
     TrackSelect,
     BikeSelect,
     Options,
+    Controls,
     Riders,
     TopTen,
     Race(Box<Race>, Back),
@@ -93,6 +96,7 @@ impl Demo {
         self.accum += dt;
         while self.accum >= TICK {
             let (t, b) = autopilot(&self.sim, &self.track, 0.75);
+            self.sim.lean_input = physics::autopilot_lean(&self.sim, &self.track);
             self.sim.throttle = t;
             self.sim.brake = b;
             self.prev = Pose::from_sim(&self.sim);
@@ -144,6 +148,9 @@ struct App {
     screen: Screen,
     demo: Demo,
     list_scroll: f32,
+    /// Keyboard controls screen: the slot waiting for a key press.
+    capture: Option<(Action, usize)>,
+    controls_msg: Option<String>,
     quit: bool,
 }
 
@@ -167,6 +174,7 @@ impl App {
             .unwrap_or(0);
         let mut demo = Demo::new(tracks[0].track.clone());
         demo.rider = riders[rider_idx].clone();
+        demo.sim.modern = settings.physics.is_modern();
         App {
             rider_edit: riders[rider_idx].clone(),
             riders,
@@ -183,6 +191,8 @@ impl App {
             screen: Screen::Menu,
             demo,
             list_scroll: 0.0,
+            capture: None,
+            controls_msg: None,
             quit: false,
         }
     }
@@ -207,6 +217,8 @@ impl App {
             test,
         );
         r.zoom = self.settings.race_zoom.clamp(0.4, 3.0);
+        r.sim.modern = self.settings.physics.is_modern();
+        r.controls = self.settings.controls.clone();
         r
     }
 
@@ -282,6 +294,7 @@ impl App {
             Screen::TrackSelect => self.track_select(),
             Screen::BikeSelect => self.bike_select(),
             Screen::Options => self.options(),
+            Screen::Controls => self.controls_screen(),
             Screen::Riders => self.riders_screen(),
             Screen::TopTen => self.top_ten_screen(),
             Screen::Race(mut race, back) => match race.update(&mut self.ui, &mut self.audio) {
@@ -804,23 +817,60 @@ impl App {
         ui.text_centered("Options", VW * 0.5, 100.0, 34.0, pal::ACCENT);
         let x = VW * 0.5 - 260.0;
         let mut changed = false;
+        let mut physics = self.settings.physics;
+        if ui.button_sel(
+            x,
+            124.0,
+            255.0,
+            40.0,
+            "Classic physics",
+            physics == Physics::Classic,
+        ) {
+            physics = Physics::Classic;
+        }
+        if ui.button_sel(
+            x + 265.0,
+            124.0,
+            255.0,
+            40.0,
+            "Modern physics",
+            physics == Physics::Modern,
+        ) {
+            physics = Physics::Modern;
+        }
+        if physics != self.settings.physics {
+            self.settings.physics = physics;
+            self.demo.sim.modern = physics.is_modern();
+            changed = true;
+        }
+        ui.text_centered(
+            if physics.is_modern() {
+                "Modern: the rear wheel can spin and throw dirt, and the rider leans."
+            } else {
+                "Classic: the original steady grip. No wheelspin, no rider lean."
+            },
+            VW * 0.5,
+            178.0,
+            14.0,
+            pal::TEXT_DIM,
+        );
         changed |= ui.toggle(
             x,
-            130.0,
+            192.0,
             520.0,
-            44.0,
+            40.0,
             "Automatic transmission",
             &mut self.settings.auto_shift,
         );
-        if ui.toggle(x, 184.0, 520.0, 44.0, "Sound", &mut self.settings.sound) {
+        if ui.toggle(x, 238.0, 520.0, 40.0, "Sound", &mut self.settings.sound) {
             self.audio.enabled = self.settings.sound;
             changed = true;
         }
         changed |= ui.toggle(
             x,
-            238.0,
+            284.0,
             520.0,
-            44.0,
+            40.0,
             "Race your best-time ghost",
             &mut self.settings.ghosts,
         );
@@ -828,7 +878,7 @@ impl App {
         changed |= ui.slider(
             "race_zoom",
             x,
-            294.0,
+            330.0,
             520.0,
             "Race camera zoom (also +/- or scroll wheel while racing)",
             &zt,
@@ -836,12 +886,13 @@ impl App {
             0.4,
             3.0,
         );
+        let to_controls = ui.button(x, 374.0, 520.0, 40.0, "Keyboard controls...");
 
-        ui.text("Game files folder", x, 360.0, 20.0, pal::ACCENT);
+        ui.text("Game files folder", x, 440.0, 20.0, pal::ACCENT);
         ui.text_wrapped(
             "Tracks, bikes, riders, top-ten lists and ghosts. Point the Mac and Windows versions at the same synced folder (for example OneDrive) to share them.",
             x,
-            382.0,
+            460.0,
             520.0,
             14.0,
             pal::TEXT_DIM,
@@ -849,34 +900,26 @@ impl App {
         ui.text_wrapped(
             &storage::data_dir().display().to_string(),
             x,
-            428.0,
+            502.0,
             520.0,
             15.0,
             pal::TEXT,
         );
         let mut choose = None;
         if cfg!(any(target_os = "macos", target_os = "windows"))
-            && ui.button(x, 464.0, 250.0, 40.0, "Choose folder...")
+            && ui.button(x, 530.0, 250.0, 40.0, "Choose folder...")
         {
             if let Some(p) = storage::pick_folder() {
                 choose = Some(Some(p));
             }
         }
-        if ui.button(x + 270.0, 464.0, 250.0, 40.0, "Use default") {
+        if ui.button(x + 270.0, 530.0, 250.0, 40.0, "Use default") {
             choose = Some(None);
         }
         let msg = self.status.as_ref().map(|(m, _)| m.clone());
         if let Some(m) = msg {
-            ui.text_wrapped(&m, x, 540.0, 520.0, 14.0, pal::TEAL);
+            ui.text_wrapped(&m, x, 590.0, 520.0, 14.0, pal::TEAL);
         }
-        ui.text_wrapped(
-            "Manual gearbox: Right arrow shifts up, Left shifts down (first press from neutral selects 1st). Press T during a race to switch.",
-            x,
-            574.0,
-            520.0,
-            14.0,
-            pal::TEXT_DIM,
-        );
         let back = ui.button(VW * 0.5 - 80.0, 622.0, 160.0, 44.0, "Back")
             || is_key_pressed(KeyCode::Escape);
         if let Some((_, t)) = &mut self.status {
@@ -895,7 +938,109 @@ impl App {
         if back {
             return Screen::Menu;
         }
+        if to_controls {
+            self.capture = None;
+            self.controls_msg = None;
+            return Screen::Controls;
+        }
         Screen::Options
+    }
+
+    /// Options > Keyboard controls: two key slots per action.
+    fn controls_screen(&mut self) -> Screen {
+        self.demo.update_and_draw();
+        let ui = &mut self.ui;
+        ui.begin();
+        let pw = 820.0;
+        let px = VW * 0.5 - pw * 0.5;
+        ui.panel(px, 40.0, pw, 660.0);
+        ui.text_centered("Keyboard controls", VW * 0.5, 76.0, 30.0, pal::ACCENT);
+        ui.text_centered(
+            "Click a key box, then press the key you want. Right-click a box to clear it. Esc cancels.",
+            VW * 0.5,
+            106.0,
+            14.0,
+            pal::TEXT_DIM,
+        );
+        let key = get_last_key_pressed();
+        let mut escape_used = false;
+        let mut changed = false;
+        if let (Some((a, slot)), Some(k)) = (self.capture, key) {
+            if k == KeyCode::Escape {
+                escape_used = true;
+                self.capture = None;
+            } else if controls::bindable(k) {
+                let c = &mut self.settings.controls;
+                self.controls_msg = match c.action_of(k) {
+                    Some(other) if other != a => Some(format!(
+                        "{} was moved from \"{}\" to \"{}\".",
+                        controls::key_label(k),
+                        other.label(),
+                        a.label()
+                    )),
+                    _ => None,
+                };
+                c.set(a, slot, Some(k));
+                self.capture = None;
+                changed = true;
+            }
+        }
+        let lx = px + 30.0;
+        let bw = 200.0;
+        let bx = px + pw - 30.0 - 2.0 * bw - 10.0;
+        let right_click = is_mouse_button_pressed(MouseButton::Right);
+        for (i, a) in ACTIONS.iter().enumerate() {
+            let y = 124.0 + i as f32 * 40.0;
+            let dim = !self.settings.physics.is_modern()
+                && matches!(a, Action::LeanForward | Action::LeanBack);
+            ui.text(
+                a.label(),
+                lx,
+                y + 24.0,
+                17.0,
+                if dim { pal::TEXT_DIM } else { pal::TEXT },
+            );
+            let keys = self.settings.controls.get(*a);
+            for slot in 0..SLOTS {
+                let x = bx + slot as f32 * (bw + 10.0);
+                let waiting = self.capture == Some((*a, slot));
+                let label = if waiting {
+                    "Press a key...".to_string()
+                } else {
+                    keys[slot]
+                        .map(|k| controls::key_label(k).to_string())
+                        .unwrap_or_else(|| "(empty)".into())
+                };
+                if ui.button_sel(x, y, bw, 34.0, &label, waiting) {
+                    self.capture = Some((*a, slot));
+                    self.controls_msg = None;
+                }
+                if right_click && ui.hit(x, y, bw, 34.0) {
+                    self.settings.controls.set(*a, slot, None);
+                    self.capture = None;
+                    changed = true;
+                }
+            }
+        }
+        if let Some(m) = &self.controls_msg {
+            ui.text_centered(m, VW * 0.5, 616.0, 15.0, pal::TEAL);
+        }
+        if ui.button(VW * 0.5 - 250.0, 640.0, 240.0, 44.0, "Reset to defaults") {
+            self.settings.controls = controls::Controls::default();
+            self.capture = None;
+            self.controls_msg = Some("All keys are back to the defaults.".into());
+            changed = true;
+        }
+        let back = ui.button(VW * 0.5 + 10.0, 640.0, 240.0, 44.0, "Back")
+            || (is_key_pressed(KeyCode::Escape) && self.capture.is_none() && !escape_used);
+        if changed {
+            storage::save_settings(&self.settings);
+        }
+        if back {
+            self.capture = None;
+            return Screen::Options;
+        }
+        Screen::Controls
     }
 }
 
@@ -931,6 +1076,7 @@ async fn main() {
         Ok("riders") => app.screen = Screen::Riders,
         Ok("topten") => app.screen = Screen::TopTen,
         Ok("options") => app.screen = Screen::Options,
+        Ok("controls") => app.screen = Screen::Controls,
         _ => {}
     }
     let shot_frame: u32 = std::env::var("MXBIKE_SHOT_FRAME")
