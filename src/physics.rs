@@ -27,6 +27,12 @@ pub const LAUNCH_RPM: f32 = 5200.0;
 pub const PEAK_POWER_RPM: f32 = 8800.0;
 pub const REDLINE_RPM: f32 = 11500.0;
 
+/// Tire grip in Classic physics: one friction coefficient, no slip curve.
+const CLASSIC_MU: f32 = 1.15;
+/// How far (m) the rider's weight moves at full lean.
+const LEAN_SHIFT: f32 = 0.22;
+/// How fast the rider moves between neutral and full lean (per second).
+const LEAN_RATE: f32 = 5.0;
 const TIRE_K: f32 = 110_000.0;
 const TIRE_C: f32 = 900.0;
 const BODY_K: f32 = 60_000.0;
@@ -40,6 +46,18 @@ pub const RIDER_HIP: Vec2 = Vec2::new(-0.24, 0.34);
 pub const RIDER_SHOULDER: Vec2 = Vec2::new(0.02, 0.80);
 pub const RIDER_HEAD: Vec2 = Vec2::new(0.12, 1.00);
 pub const HEAD_RADIUS: f32 = 0.14;
+
+/// Rider hip, shoulder and head (frame coordinates) at a lean from -1 (full
+/// back) to 1 (full forward). Forward tucks the chest over the bars; back
+/// pulls the body over the rear fender.
+pub fn rider_points(lean: f32) -> (Vec2, Vec2, Vec2) {
+    let fwd = lean.max(0.0);
+    let back = (-lean).max(0.0);
+    let hip = RIDER_HIP + vec2(lean * 0.10, -0.03 * fwd - 0.02 * back);
+    let shoulder = RIDER_SHOULDER + vec2(lean * 0.22, -0.10 * fwd - 0.05 * back);
+    let head = RIDER_HEAD + vec2(lean * 0.25, -0.12 * fwd - 0.06 * back);
+    (hip, shoulder, head)
+}
 
 #[inline]
 fn cross(a: Vec2, b: Vec2) -> f32 {
@@ -128,6 +146,14 @@ pub struct BikeSim {
     pub brake: f32,
     pub crashed: bool,
     pub rider: Option<RiderBody>,
+    /// Modern physics (slip-based tire grip, wheelspin, rider lean). When
+    /// false the bike uses Classic physics: constant grip and no lean.
+    pub modern: bool,
+    /// Lean the rider is asked for: -1 back, 0 neutral, 1 forward.
+    pub lean_input: f32,
+    /// Where the rider actually is (moves toward `lean_input`).
+    pub lean: f32,
+    rider_mass: f32,
     pub events: Vec<Event>,
     pub airtime: f32,
     shift_timer: f32,
@@ -150,7 +176,8 @@ impl BikeSim {
     /// Build a bike carrying a rider of the given weight (kg).
     pub fn with_rider(setup: &BikeSetup, track: &Track, x: f32, rider_mass: f32) -> BikeSim {
         let s = setup.clone().sanitized();
-        let mass = s.frame_mass + rider_mass.clamp(30.0, 200.0);
+        let rider_mass = rider_mass.clamp(30.0, 200.0);
+        let mass = s.frame_mass + rider_mass;
         let wb = 0.5 * (s.front_distance + s.rear_distance);
         let inertia = mass * (0.11 + 0.32 * wb * wb + 0.15 * (s.front_height + s.rear_height));
         let rake = s.rake_deg.to_radians();
@@ -221,6 +248,10 @@ impl BikeSim {
             brake: 0.0,
             crashed: false,
             rider: None,
+            modern: true,
+            lean_input: 0.0,
+            lean: 0.0,
+            rider_mass,
             events: Vec::new(),
             airtime: 0.0,
             shift_timer: 0.0,
@@ -263,6 +294,7 @@ impl BikeSim {
         }
         self.crashed = false;
         self.rider = None;
+        self.lean = 0.0;
         self.airtime = 0.0;
         self.gear = if self.auto_shift { 1 } else { self.gear.min(1) };
     }
@@ -303,7 +335,7 @@ impl BikeSim {
     /// it grips or is in the air). Used for roost particles and sound.
     pub fn wheelspin(&self) -> f32 {
         let w = &self.wheels[1];
-        if w.contact.is_some() {
+        if self.modern && w.contact.is_some() {
             w.slip.max(0.0)
         } else {
             0.0
@@ -322,6 +354,12 @@ impl BikeSim {
         }
         self.throttle = self.throttle.clamp(0.0, 1.0);
         self.brake = self.brake.clamp(0.0, 1.0);
+        let lean_target = if self.modern && !self.crashed {
+            self.lean_input.clamp(-1.0, 1.0)
+        } else {
+            0.0
+        };
+        self.lean += (lean_target - self.lean).clamp(-LEAN_RATE * TICK, LEAN_RATE * TICK);
         let was_air = self.airborne();
         let h = TICK / SUBSTEPS as f32;
         for _ in 0..SUBSTEPS {
@@ -449,8 +487,11 @@ impl BikeSim {
                     let surface = -w.spin * w.radius;
                     w.slip = surface - ground;
                     w.slip_ratio = grip::slip_ratio(w.slip, ground, surface);
-                    let curve = grip::grip(track.surface_at(w.pos.x), w.tire);
-                    mu[i] = curve.mu(w.slip_ratio);
+                    mu[i] = if self.modern {
+                        grip::grip(track.surface_at(w.pos.x), w.tire).mu(w.slip_ratio)
+                    } else {
+                        CLASSIC_MU
+                    };
                 }
             }
             if w.contact.is_none() {
@@ -472,6 +513,7 @@ impl BikeSim {
         if self.crashed {
             body_points.extend([RIDER_SHOULDER * 0.6, RIDER_HIP]);
         }
+        let (_, rider_shoulder, rider_head) = rider_points(self.lean);
         for lp in body_points {
             let r = rot(lp, fang);
             let p = fpos + r;
@@ -493,11 +535,19 @@ impl BikeSim {
 
         // --- crash check: rider's head or shoulders hit the ground
         if !self.crashed {
-            let head = fpos + rot(RIDER_HEAD, fang);
-            let shoulder = fpos + rot(RIDER_SHOULDER, fang);
+            let head = fpos + rot(rider_head, fang);
+            let shoulder = fpos + rot(rider_shoulder, fang);
             if track.point_depth(head) > -HEAD_RADIUS || track.point_depth(shoulder) > 0.0 {
                 self.crash();
             }
+        }
+
+        // --- rider lean: moving the rider's weight forward or back shifts the
+        // load between the wheels on the ground and tips the bike in the air
+        // (forward = nose down, back = nose up).
+        if self.lean != 0.0 && !self.crashed {
+            let shift = rot(vec2(self.lean * LEAN_SHIFT, 0.0), fang);
+            f_torque += cross(shift, g * self.rider_mass);
         }
 
         // --- aerodynamic drag
@@ -717,7 +767,7 @@ pub fn autopilot(sim: &BikeSim, track: &Track, aggression: f32) -> (f32, f32) {
 /// 1 while it grips, less as it breaks loose and spins.
 pub fn traction_feather(sim: &BikeSim) -> f32 {
     let w = &sim.wheels[1];
-    if w.contact.is_some() && w.slip > 0.0 && w.slip_ratio > 0.25 {
+    if sim.modern && w.contact.is_some() && w.slip > 0.0 && w.slip_ratio > 0.25 {
         (1.0 - (w.slip_ratio - 0.25) * 3.0).clamp(0.2, 1.0)
     } else {
         1.0
@@ -793,6 +843,74 @@ mod tests {
         }
         assert!(max_slip > 0.5, "slip {}", max_slip);
         assert!(sim.wheelspin() > 1.0, "wheelspin {}", sim.wheelspin());
+    }
+
+    #[test]
+    fn classic_full_throttle_launch_flips_backwards() {
+        // Classic physics keeps the old constant grip: pinning it from a
+        // standstill in first gear loops the bike.
+        let t = flat();
+        let mut sim = BikeSim::new(&BikeSetup::default(), &t, 10.0);
+        sim.modern = false;
+        sim.auto_shift = false;
+        sim.gear = 1;
+        let mut max_pitch: f32 = 0.0;
+        for _ in 0..(120 * 4) {
+            sim.throttle = 1.0;
+            sim.tick(&t);
+            max_pitch = max_pitch.max(sim.frame.angle);
+            assert_eq!(sim.wheelspin(), 0.0);
+        }
+        assert!(max_pitch > 0.4, "pitch {}", max_pitch);
+    }
+
+    /// Hold a lean in the air from a level start and return the pitch rate.
+    fn air_spin(modern: bool, lean: f32) -> f32 {
+        let t = flat();
+        let mut sim = BikeSim::new(&BikeSetup::default(), &t, 10.0);
+        sim.modern = modern;
+        sim.frame.pos.y += 20.0;
+        for w in sim.wheels.iter_mut() {
+            w.pos.y += 20.0;
+        }
+        sim.lean_input = lean;
+        for _ in 0..60 {
+            sim.tick(&t);
+        }
+        assert!(sim.airborne());
+        sim.frame.omega
+    }
+
+    #[test]
+    fn lean_tips_the_bike_in_the_air() {
+        let back = air_spin(true, -1.0);
+        let fwd = air_spin(true, 1.0);
+        let none = air_spin(true, 0.0);
+        assert!(back > none + 0.3, "back {} none {}", back, none);
+        assert!(fwd < none - 0.3, "fwd {} none {}", fwd, none);
+        // Classic physics has no lean
+        assert!((air_spin(false, -1.0) - air_spin(false, 0.0)).abs() < 1e-4);
+    }
+
+    #[test]
+    fn leaning_forward_keeps_the_front_down_on_a_climb() {
+        let max_pitch = |lean: f32| {
+            let t = ramp(20.0);
+            let mut sim = BikeSim::new(&BikeSetup::default(), &t, 10.0);
+            sim.auto_shift = false;
+            sim.gear = 1;
+            sim.lean_input = lean;
+            let mut m: f32 = -9.0;
+            for _ in 0..(120 * 3) {
+                sim.throttle = 1.0;
+                sim.tick(&t);
+                m = m.max(sim.frame.angle - t.slope_angle(sim.frame.pos.x));
+            }
+            m
+        };
+        let fwd = max_pitch(1.0);
+        let back = max_pitch(-1.0);
+        assert!(fwd < back, "forward {} back {}", fwd, back);
     }
 
     #[test]

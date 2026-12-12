@@ -1,7 +1,7 @@
 //! World drawing: sky, scenery, terrain and bikes. World units are meters, y up.
 
 use crate::bike::BikeSetup;
-use crate::physics::{rot, BikeSim, HEAD_RADIUS, RIDER_HEAD, RIDER_HIP, RIDER_SHOULDER};
+use crate::physics::{rider_points, rot, BikeSim, HEAD_RADIUS};
 use crate::storage::{Ghost, Rider};
 use crate::track::Track;
 use crate::ui::pal;
@@ -231,6 +231,8 @@ pub struct Pose {
     pub radii: [f32; 2],
     pub rider_on: bool,
     pub rider: Option<(Vec2, f32)>,
+    /// Rider lean, -1 back .. 1 forward.
+    pub lean: f32,
 }
 
 impl Pose {
@@ -243,6 +245,7 @@ impl Pose {
             radii: [sim.wheels[0].radius, sim.wheels[1].radius],
             rider_on: !sim.crashed,
             rider: sim.rider.as_ref().map(|r| (r.pos, r.angle)),
+            lean: sim.lean,
         }
     }
 
@@ -271,6 +274,7 @@ impl Pose {
             ],
             radii: b.radii,
             rider_on: b.rider_on,
+            lean: self.lean + (b.lean - self.lean) * t,
             rider: match (self.rider, b.rider) {
                 (Some((pa, aa)), Some((pb, ab))) => Some((pa.lerp(pb, t), la(aa, ab))),
                 (_, r) => r,
@@ -302,6 +306,7 @@ impl Pose {
             wheel_angle: [a[7], a[7]],
             radii: g.radii,
             rider_on: true,
+            lean: 0.0,
             rider: None,
         })
     }
@@ -443,7 +448,7 @@ pub fn draw_bike(pose: &Pose, setup: &BikeSetup, style: &BikeStyle) {
 
     // rider
     if pose.rider_on {
-        draw_rider_on_bike(&w, bar, style);
+        draw_rider_on_bike(&w, bar, pose.lean, style);
     }
 
     // front fork + wheel + fender
@@ -491,17 +496,20 @@ pub fn draw_bike(pose: &Pose, setup: &BikeSetup, style: &BikeStyle) {
     }
 }
 
-fn draw_rider_on_bike(w: &dyn Fn(Vec2) -> Vec2, bar: Vec2, style: &BikeStyle) {
+fn draw_rider_on_bike(w: &dyn Fn(Vec2) -> Vec2, bar: Vec2, lean: f32, style: &BikeStyle) {
+    let (hip_p, shoulder_p, head_p) = rider_points(lean);
     let a = style.alpha;
     let jersey = with_alpha(style.jersey, a);
     let pants = with_alpha(pal::rgb(40, 44, 60), a);
     let boot = with_alpha(pal::rgb(20, 20, 24), a);
-    let hip = w(RIDER_HIP);
+    let hip = w(hip_p);
     let knee = w(vec2(0.16, 0.12));
     let foot = w(vec2(-0.06, -0.12));
-    let shoulder = w(RIDER_SHOULDER);
+    let shoulder = w(shoulder_p);
     let hand = w(bar);
-    let elbow = w((RIDER_SHOULDER + bar) * 0.5 + vec2(0.04, -0.12));
+    // arms bend more when the chest is over the bars
+    let elbow =
+        w((shoulder_p + bar) * 0.5 + vec2(0.04 - 0.04 * lean, -0.12 - 0.04 * lean.max(0.0)));
     thick(hip, knee, 0.15, pants);
     thick(knee, foot, 0.12, pants);
     thick(foot, foot + (w(vec2(0.1, -0.12)) - foot), 0.09, boot);
@@ -509,7 +517,7 @@ fn draw_rider_on_bike(w: &dyn Fn(Vec2) -> Vec2, bar: Vec2, style: &BikeStyle) {
     thick(shoulder, elbow, 0.09, jersey);
     thick(elbow, hand, 0.08, jersey);
     draw_helmet(
-        w(RIDER_HEAD),
+        w(head_p),
         (w(vec2(1.0, 0.0)) - w(Vec2::ZERO)).normalize(),
         style,
     );

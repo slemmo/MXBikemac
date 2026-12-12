@@ -8,6 +8,7 @@
 //! portable names, so the same folder works on both systems.
 
 use crate::bike::BikeSetup;
+use crate::controls::Controls;
 use crate::track::{sanitize, Track};
 use serde::{Deserialize, Serialize};
 use std::fs;
@@ -216,6 +217,26 @@ pub struct Settings {
     pub race_zoom: f32,
     /// Game files folder chosen by the player (None = default).
     pub data_folder: Option<String>,
+    /// Classic or Modern (wheelspin, rider lean) physics.
+    pub physics: Physics,
+    /// Keyboard bindings.
+    pub controls: Controls,
+}
+
+/// Which physics model races use.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Physics {
+    /// The original model: constant tire grip, no rider lean.
+    Classic,
+    /// Slip-based tire grip with wheelspin and roost, plus rider lean.
+    Modern,
+}
+
+impl Physics {
+    pub fn is_modern(self) -> bool {
+        self == Physics::Modern
+    }
 }
 
 impl Default for Settings {
@@ -230,6 +251,8 @@ impl Default for Settings {
             rider: "Rider".into(),
             race_zoom: 1.0,
             data_folder: None,
+            physics: Physics::Modern,
+            controls: Controls::default(),
         }
     }
 }

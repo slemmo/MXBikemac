@@ -31,16 +31,21 @@ cargo run --release              # play straight away
 Needs macOS 11+ and the Xcode command line tools (`xcode-select --install`).
 
 ## How to ride
+Default keys are below; every key can be changed under **Options → Keyboard controls** (two keys per action).
+
 | Control | Action |
 |---|---|
 | Pointer **position** (high = gas, low = brake) | Throttle and brake. It's where the pointer is, not how it moves. |
-| **Up / W** and **Down / S / Space** | Keyboard throttle and brake (switches automatically) |
+| **Up / W** and **Down / S** | Keyboard throttle and brake (switches automatically) |
+| **Right / D** and **Left / A** | Lean forward / lean back (Modern physics only; neutral when released) |
 | **T** | Automatic ↔ manual gearbox |
-| **Right / Left** (manual) | Shift up / down. From neutral, Right selects 1st. |
+| **E / .** and **Q / ,** (manual) | Shift up / down. From neutral, shift up selects 1st. |
 | **+ / −** or scroll wheel | Zoom the camera in and out (**0** resets) |
-| **R** | Restart · **Esc** pause/quit |
+| **R** | Restart · **P** or **Esc** pause/quit |
 
-In the air, the throttle steers the bike: more gas spins the rear wheel up and lifts the nose; backing off (or braking) drops it. Pin it from a standstill and the rear tire just spins and throws dirt; on dirt, feathering the throttle to keep the tire hooked up gets you going faster, and up steep hills it's the only way to the top. Hook up too well on a climb and you'll loop out. Beat your best time and your run is saved as a ghost you race next time.
+**Physics** (Options): **Modern physics** has slip-based tire grip, so the rear wheel can spin and throw dirt, and lets the rider lean. **Classic physics** is the original model: steady grip, no wheelspin and no lean.
+
+In the air, the throttle steers the bike: more gas spins the rear wheel up and lifts the nose; backing off (or braking) drops it. Leaning back also lifts the nose and leaning forward drops it; on the ground, leaning forward keeps the front down on climbs and leaning back helps wheelies. In Modern physics, pin it from a standstill and the rear tire just spins and throws dirt; on dirt, feathering the throttle to keep the tire hooked up gets you going faster, and up steep hills it's the only way to the top. Hook up too well on a climb and you'll loop out. Beat your best time and your run is saved as a ghost you race next time.
 
 ## Riders and top tens
 Under **Rider** you create riders with a name, a weight (heavier riders accelerate slower and are harder to lift, but sit more planted) and jersey and helmet colours. Every finished race goes into that track's **top ten**, shown after the race and under **Top Ten** in the menu.
@@ -75,7 +80,7 @@ Meadow Loop, Tabletop Valley, Whoop Alley, Cliffhanger, Quarry Climb (hill climb
 * **Rust + [macroquad](https://macroquad.rs)**: one codebase that builds natively for Apple Silicon and also for Windows/Linux, so the Windows version can share it.
 * Custom 2D physics (`src/physics.rs`): rigid frame plus two wheels on spring/damper suspension with travel limits, tire friction impulses with a slip curve (`src/grip.rs`: grip peaks at a little slip and drops when the wheel spins; set per surface and tire, only dirt and a knobby tire for now), an engine with torque curve, clutch and gearbox, and engine reaction torque, which is what makes in-air throttle control work.
 * All sound is synthesized at startup (`src/audio.rs`); no audio files.
-* `cargo test` checks the physics (settling, acceleration, wheelspin, feathering vs full throttle, wheelies, in-air rotation, crashes) and has a robot rider finish every built-in track.
+* `cargo test` checks the physics (settling, acceleration, wheelspin, feathering vs full throttle, Classic vs Modern physics, rider lean, wheelies, in-air rotation, crashes) and the key bindings and has a robot rider finish every built-in track.
 
 ## Licence
 MX Bike is free software. The **code** is licensed under the [GNU General Public License v3.0 or later](LICENSE): you can use, share and change it, and anything you release from it must stay free and open source under the same licence. The **game content** (built-in tracks, icon, screenshots, bike presets and sounds) is licensed under [CC BY 4.0](LICENSE-ASSETS.md).
