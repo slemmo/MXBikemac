@@ -1,7 +1,7 @@
 //! Bike builder: tune every property of a bike, watch it settle on its
 //! suspension, take a test ride and save it under a name.
 
-use crate::bike::{params, BikeSetup, GEAR_MAX, GEAR_MIN, MAX_GEARS};
+use crate::bike::{params, BikeSetup, EngineSound, GEAR_MAX, GEAR_MIN, MAX_GEARS};
 use crate::physics::{BikeSim, TICK};
 use crate::render::{self, BikeStyle, Pose};
 use crate::storage::Rider;
@@ -14,6 +14,8 @@ pub enum TuneAction {
     Exit,
     TestRide(BikeSetup),
     Saved(BikeSetup),
+    /// Play a rev run of this engine sound.
+    HearEngine(EngineSound),
 }
 
 pub struct Tune {
@@ -287,6 +289,24 @@ impl Tune {
             14.0,
             pal::TEXT_DIM,
         );
+
+        // --- engine sound
+        let ey = 612.0;
+        ui.text("Engine sound", px + 4.0, ey, 18.0, pal::ACCENT);
+        let (by, bh) = (ey + 12.0, 36.0);
+        let sound = self.setup.engine_sound;
+        if ui.button(px, by, 40.0, bh, "<") && !modal {
+            self.setup.engine_sound = sound.step(-1);
+            action = TuneAction::HearEngine(self.setup.engine_sound);
+        }
+        ui.text_centered(sound.label(), px + 160.0, by + bh * 0.5, 16.0, pal::TEXT);
+        if ui.button(px + 280.0, by, 40.0, bh, ">") && !modal {
+            self.setup.engine_sound = sound.step(1);
+            action = TuneAction::HearEngine(self.setup.engine_sound);
+        }
+        if ui.button(px + pw - 90.0, by, 90.0, bh, "Hear it") && !modal {
+            action = TuneAction::HearEngine(sound);
+        }
 
         if let Some((msg, t)) = &mut self.status {
             ui.text_centered(msg, VW * 0.5, 700.0, 18.0, pal::TEAL);

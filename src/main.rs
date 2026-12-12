@@ -316,18 +316,29 @@ impl App {
                     }
                 }
             }
-            Screen::Tune(mut tu) => match tu.update(&mut self.ui) {
-                TuneAction::None => Screen::Tune(tu),
-                TuneAction::Exit => Screen::Menu,
-                TuneAction::TestRide(b) => {
-                    let race = self.new_race(self.track().clone(), b, false, true);
-                    Screen::Race(Box::new(race), Back::Tune(tu))
+            Screen::Tune(mut tu) => {
+                self.audio.update_preview();
+                let action = tu.update(&mut self.ui);
+                if matches!(action, TuneAction::Exit | TuneAction::TestRide(_)) {
+                    self.audio.stop_preview();
                 }
-                TuneAction::Saved(b) => {
-                    self.reload_bikes(&b.name);
-                    Screen::Tune(tu)
+                match action {
+                    TuneAction::None => Screen::Tune(tu),
+                    TuneAction::Exit => Screen::Menu,
+                    TuneAction::TestRide(b) => {
+                        let race = self.new_race(self.track().clone(), b, false, true);
+                        Screen::Race(Box::new(race), Back::Tune(tu))
+                    }
+                    TuneAction::Saved(b) => {
+                        self.reload_bikes(&b.name);
+                        Screen::Tune(tu)
+                    }
+                    TuneAction::HearEngine(kind) => {
+                        self.audio.preview(kind);
+                        Screen::Tune(tu)
+                    }
                 }
-            },
+            }
         };
     }
 

@@ -52,6 +52,7 @@ Every property of the bike can be tuned with live feedback: the preview bike sit
 * **Geometry:** front/rear wheel radius, front/rear distance (wheelbase), front/rear height, rake angle
 * **Suspension:** front/rear travel, spring rate, compression damping, rebound damping
 * **Gearing:** 2–6 gears, each set as road speed per 1000 rpm (higher = taller)
+* **Engine sound:** 1-cylinder two-strokes (250, 125, vintage), 1-cylinder four-strokes (450, 250), V-twin, twin two-stroke and 4-cylinder. **Hear it** plays a rev run; the sound is saved with the bike.
 
 **Test Ride** takes it out on the current track; **Save** stores it under its name (the built-in bikes can't be overwritten, so they open as "My …").
 
@@ -74,7 +75,7 @@ Meadow Loop, Tabletop Valley, Whoop Alley, Cliffhanger, Quarry Climb (hill climb
 ## Tech
 * **Rust + [macroquad](https://macroquad.rs)**: one codebase that builds natively for Apple Silicon and also for Windows/Linux, so the Windows version can share it.
 * Custom 2D physics (`src/physics.rs`): rigid frame plus two wheels on spring/damper suspension with travel limits, tire friction impulses with a slip curve (`src/grip.rs`: grip peaks at a little slip and drops when the wheel spins; set per surface and tire, only dirt and a knobby tire for now), an engine with torque curve, clutch and gearbox, and engine reaction torque, which is what makes in-air throttle control work.
-* All sound is synthesized at startup (`src/audio.rs`); no audio files.
+* All sound is synthesized (`src/audio.rs`); no audio files. Each engine is modelled as firing pulses through an exhaust pipe and resonances, rendered into seamless loops across the rev range (on and off the throttle) that cross-fade as the revs change. A bike's engine loops are built the first time it's ridden.
 * `cargo test` checks the physics (settling, acceleration, wheelspin, feathering vs full throttle, wheelies, in-air rotation, crashes) and has a robot rider finish every built-in track.
 
 ## Licence

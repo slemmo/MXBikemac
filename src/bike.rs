@@ -41,6 +41,89 @@ pub struct BikeSetup {
     pub gears: Vec<f32>,
     /// Hue of the bodywork (0..1).
     pub color_hue: f32,
+    /// Which engine the bike sounds like.
+    pub engine_sound: EngineSound,
+}
+
+/// The engine sound a bike makes. Stored in bike files by its snake_case name;
+/// a name this version doesn't know falls back to the 250 two-stroke.
+#[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(from = "String", into = "String")]
+pub enum EngineSound {
+    #[default]
+    TwoStroke250,
+    TwoStroke125,
+    FourStroke450,
+    FourStroke250,
+    VintageTwoStroke,
+    VTwin,
+    TwinTwoStroke,
+    FourCylinder,
+}
+
+impl From<String> for EngineSound {
+    fn from(s: String) -> Self {
+        EngineSound::ALL
+            .into_iter()
+            .find(|e| e.key() == s)
+            .unwrap_or_default()
+    }
+}
+
+impl From<EngineSound> for String {
+    fn from(e: EngineSound) -> String {
+        e.key().to_string()
+    }
+}
+
+impl EngineSound {
+    pub const ALL: [EngineSound; 8] = [
+        EngineSound::TwoStroke250,
+        EngineSound::TwoStroke125,
+        EngineSound::FourStroke450,
+        EngineSound::FourStroke250,
+        EngineSound::VintageTwoStroke,
+        EngineSound::VTwin,
+        EngineSound::TwinTwoStroke,
+        EngineSound::FourCylinder,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            EngineSound::TwoStroke250 => "1-cyl two-stroke 250",
+            EngineSound::TwoStroke125 => "1-cyl two-stroke 125",
+            EngineSound::FourStroke450 => "1-cyl four-stroke 450",
+            EngineSound::FourStroke250 => "1-cyl four-stroke 250",
+            EngineSound::VintageTwoStroke => "Vintage two-stroke",
+            EngineSound::VTwin => "V-twin four-stroke",
+            EngineSound::TwinTwoStroke => "Twin two-stroke",
+            EngineSound::FourCylinder => "4-cyl four-stroke",
+        }
+    }
+
+    /// Name used in bike files.
+    pub fn key(self) -> &'static str {
+        match self {
+            EngineSound::TwoStroke250 => "two_stroke_250",
+            EngineSound::TwoStroke125 => "two_stroke_125",
+            EngineSound::FourStroke450 => "four_stroke_450",
+            EngineSound::FourStroke250 => "four_stroke_250",
+            EngineSound::VintageTwoStroke => "vintage_two_stroke",
+            EngineSound::VTwin => "v_twin",
+            EngineSound::TwinTwoStroke => "twin_two_stroke",
+            EngineSound::FourCylinder => "four_cylinder",
+        }
+    }
+
+    pub fn index(self) -> usize {
+        Self::ALL.iter().position(|e| *e == self).unwrap_or(0)
+    }
+
+    /// The next (step 1) or previous (step -1) sound, wrapping around.
+    pub fn step(self, step: i32) -> EngineSound {
+        let n = Self::ALL.len() as i32;
+        Self::ALL[(self.index() as i32 + step).rem_euclid(n) as usize]
+    }
 }
 
 impl Default for BikeSetup {
@@ -69,6 +152,7 @@ impl Default for BikeSetup {
             rear_rebound: 1500.0,
             gears: vec![3.8, 5.4, 7.2, 9.0, 10.8, 12.6],
             color_hue: 0.07,
+            engine_sound: EngineSound::TwoStroke250,
         }
     }
 }
@@ -291,6 +375,7 @@ impl BikeSetup {
                 rear_spring: 19000.0,
                 gears: vec![2.6, 3.8, 5.0, 6.4, 7.8, 9.2],
                 color_hue: 0.33,
+                engine_sound: EngineSound::FourStroke250,
                 ..base.clone()
             },
             BikeSetup {
@@ -307,6 +392,7 @@ impl BikeSetup {
                 rear_rebound: 1700.0,
                 gears: vec![4.0, 5.8, 7.8, 9.8, 11.8, 13.8],
                 color_hue: 0.58,
+                engine_sound: EngineSound::FourStroke450,
                 ..base.clone()
             },
             BikeSetup {
@@ -326,6 +412,7 @@ impl BikeSetup {
                 rear_spring: 34000.0,
                 gears: vec![5.0, 7.5, 10.0, 13.0, 16.0, 19.0],
                 color_hue: 0.92,
+                engine_sound: EngineSound::FourCylinder,
                 ..base
             },
         ]
@@ -344,6 +431,33 @@ impl BikeSetup {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn engine_sound_round_trips_and_has_fallbacks() {
+        let b = BikeSetup {
+            engine_sound: EngineSound::VTwin,
+            ..BikeSetup::default()
+        };
+        let json = serde_json::to_string(&b).unwrap();
+        assert!(json.contains("\"engine_sound\":\"v_twin\""));
+        let back: BikeSetup = serde_json::from_str(&json).unwrap();
+        assert_eq!(back.engine_sound, EngineSound::VTwin);
+        // older bike files have no engine sound
+        let old: BikeSetup = serde_json::from_str(r#"{"name":"Old"}"#).unwrap();
+        assert_eq!(old.engine_sound, EngineSound::TwoStroke250);
+        // a sound from a newer version of the game
+        let new: BikeSetup =
+            serde_json::from_str(r#"{"name":"New","engine_sound":"rotary"}"#).unwrap();
+        assert_eq!(new.engine_sound, EngineSound::TwoStroke250);
+        for e in EngineSound::ALL {
+            let j = serde_json::to_string(&e).unwrap();
+            assert_eq!(serde_json::from_str::<EngineSound>(&j).unwrap(), e);
+        }
+        assert_eq!(
+            EngineSound::TwoStroke250.step(-1),
+            EngineSound::FourCylinder
+        );
+    }
 
     #[test]
     fn engine_power_goes_to_1000_hp() {
