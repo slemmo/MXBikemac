@@ -260,6 +260,7 @@ impl Race {
             self.sim.throttle
         };
         let on = !self.paused && self.sim.engine_on;
+        audio.use_engine(self.setup.engine_sound);
         audio.engine(
             if self.sim.crashed {
                 1500.0

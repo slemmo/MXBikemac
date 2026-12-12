@@ -52,6 +52,7 @@ Every property of the bike can be tuned with live feedback: the preview bike sit
 * **Geometry:** front/rear wheel radius, front/rear distance (wheelbase), front/rear height, rake angle
 * **Suspension:** front/rear travel, spring rate, compression damping, rebound damping
 * **Gearing:** 2–6 gears, each set as road speed per 1000 rpm (higher = taller)
+* **Engine sound:** 1-cylinder two-strokes (250, 125, vintage), 1-cylinder four-strokes (450, 250), V-twin, twin two-stroke and 4-cylinder. **Hear it** plays a rev run; the sound is saved with the bike.
 
 **Test Ride** takes it out on the current track; **Save** stores it under its name (the built-in bikes can't be overwritten, so they open as "My …").
 
