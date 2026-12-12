@@ -7,8 +7,13 @@
 //! that limits slip. The engine spins the rear wheel and pushes back on the
 //! frame, so changing the wheel's speed in the air rotates the bike
 //! ("gyration"): more throttle lifts the nose, less throttle drops it.
+//!
+//! Tire grip follows a slip curve (see `grip.rs`): when the engine pushes the
+//! rear wheel harder than the ground can take, the wheel breaks loose, spins
+//! up, and the lower sliding grip gives less drive until the rider eases off.
 
 use crate::bike::BikeSetup;
+use crate::grip::{self, Tire};
 use crate::track::Track;
 use macroquad::math::{vec2, Vec2};
 use std::f32::consts::PI;
@@ -24,7 +29,6 @@ pub const REDLINE_RPM: f32 = 11500.0;
 
 const TIRE_K: f32 = 110_000.0;
 const TIRE_C: f32 = 900.0;
-const TIRE_MU: f32 = 1.15;
 const BODY_K: f32 = 60_000.0;
 const BODY_C: f32 = 2_500.0;
 const BODY_MU: f32 = 0.6;
@@ -90,6 +94,12 @@ pub struct Wheel {
     pub contact: Option<(Vec2, f32)>,
     /// 0 = fully extended, 1 = bottomed out.
     pub compression: f32,
+    pub tire: Tire,
+    /// Contact patch slip speed (m/s): positive when the wheel spins faster
+    /// than the ground goes by (wheelspin), negative when it drags (braking).
+    pub slip: f32,
+    /// Slip as a ratio, 0 = rolling cleanly, 1 = spinning in place / locked.
+    pub slip_ratio: f32,
 }
 
 #[derive(Clone, Debug)]
@@ -184,6 +194,9 @@ impl BikeSim {
                 rebound_damping: cr,
                 contact: None,
                 compression: 0.0,
+                tire: Tire::Knobby,
+                slip: 0.0,
+                slip_ratio: 0.0,
             }
         };
         let peak_torque =
@@ -245,6 +258,8 @@ impl BikeSim {
             w.vel = Vec2::ZERO;
             w.spin = 0.0;
             w.contact = None;
+            w.slip = 0.0;
+            w.slip_ratio = 0.0;
         }
         self.crashed = false;
         self.rider = None;
@@ -282,6 +297,17 @@ impl BikeSim {
     fn ratio(&self, gear: usize) -> f32 {
         let kmh = self.setup.gears[gear - 1];
         (2.0 * PI / 60.0) * 1000.0 * 3.6 * self.wheels[1].radius / kmh
+    }
+
+    /// How hard the rear wheel is spinning on the ground (m/s of slip, 0 when
+    /// it grips or is in the air). Used for roost particles and sound.
+    pub fn wheelspin(&self) -> f32 {
+        let w = &self.wheels[1];
+        if w.contact.is_some() {
+            w.slip.max(0.0)
+        } else {
+            0.0
+        }
     }
 
     pub fn airborne(&self) -> bool {
@@ -383,6 +409,7 @@ impl BikeSim {
         let mut f_torque = 0.0;
         let mut normal_force = [0.0f32; 2];
         let mut tangent = [Vec2::ZERO; 2];
+        let mut mu = [0.0f32; 2];
 
         // --- suspension springs/dampers and tire normal forces
         for i in 0..2 {
@@ -414,9 +441,21 @@ impl BikeSim {
                 if n > 0.0 {
                     w_force += ct.normal * n;
                     normal_force[i] = n;
-                    tangent[i] = vec2(ct.normal.y, -ct.normal.x);
+                    let t = vec2(ct.normal.y, -ct.normal.x);
+                    tangent[i] = t;
                     w.contact = Some((ct.normal, n));
+                    // grip from how much the tire is slipping right now
+                    let ground = w.vel.dot(t);
+                    let surface = -w.spin * w.radius;
+                    w.slip = surface - ground;
+                    w.slip_ratio = grip::slip_ratio(w.slip, ground, surface);
+                    let curve = grip::grip(track.surface_at(w.pos.x), w.tire);
+                    mu[i] = curve.mu(w.slip_ratio);
                 }
+            }
+            if w.contact.is_none() {
+                w.slip = 0.0;
+                w.slip_ratio = 0.0;
             }
             // a little rolling resistance
             w.spin -= w.spin * 0.02 * h;
@@ -530,7 +569,7 @@ impl BikeSim {
                     let t = tangent[i];
                     let vs = w.vel.dot(t) + w.spin * w.radius;
                     let k = 1.0 / (1.0 / w.mass + w.radius * w.radius / w.inertia);
-                    let lim = TIRE_MU * normal_force[i] * h;
+                    let lim = mu[i] * normal_force[i] * h;
                     let lam = -vs * k;
                     let new = (acc_fric[i] + lam).clamp(-lim, lim);
                     let lam = new - acc_fric[i];
@@ -671,7 +710,18 @@ pub fn autopilot(sim: &BikeSim, track: &Track, aggression: f32) -> (f32, f32) {
     if sim.frame.omega > 1.2 {
         throttle *= 0.3;
     }
-    (throttle, 0.0)
+    (throttle * traction_feather(sim), 0.0)
+}
+
+/// Throttle factor a skilled rider uses to keep the rear tire hooked up:
+/// 1 while it grips, less as it breaks loose and spins.
+pub fn traction_feather(sim: &BikeSim) -> f32 {
+    let w = &sim.wheels[1];
+    if w.contact.is_some() && w.slip > 0.0 && w.slip_ratio > 0.25 {
+        (1.0 - (w.slip_ratio - 0.25) * 3.0).clamp(0.2, 1.0)
+    } else {
+        1.0
+    }
 }
 
 #[cfg(test)]
@@ -717,10 +767,38 @@ mod tests {
         assert!(sim.gear >= 4, "gear {}", sim.gear);
     }
 
+    fn ramp(deg: f32) -> Track {
+        let mut t = Track::flat("ramp", 600.0);
+        t.looped = false;
+        let k = deg.to_radians().tan();
+        for i in 0..t.heights.len() {
+            let x = i as f32 * t.spacing;
+            t.heights[i] = (x - 12.0).max(0.0) * k;
+        }
+        t
+    }
+
     #[test]
-    fn full_throttle_launch_flips_backwards() {
-        // A real dirt bike flips if you pin it from a standstill in first gear.
+    fn full_throttle_launch_spins_rear_wheel() {
+        // Dumping the clutch at full throttle on dirt breaks the rear loose.
         let t = flat();
+        let mut sim = BikeSim::new(&BikeSetup::default(), &t, 10.0);
+        sim.auto_shift = false;
+        sim.gear = 1;
+        let mut max_slip: f32 = 0.0;
+        for _ in 0..120 {
+            sim.throttle = 1.0;
+            sim.tick(&t);
+            max_slip = max_slip.max(sim.wheels[1].slip_ratio);
+        }
+        assert!(max_slip > 0.5, "slip {}", max_slip);
+        assert!(sim.wheelspin() > 1.0, "wheelspin {}", sim.wheelspin());
+    }
+
+    #[test]
+    fn pinned_on_a_climb_lifts_the_nose() {
+        // Wheelies and flips are still possible when the tire hooks up.
+        let t = ramp(20.0);
         let mut sim = BikeSim::new(&BikeSetup::default(), &t, 10.0);
         sim.auto_shift = false;
         sim.gear = 1;
@@ -728,9 +806,43 @@ mod tests {
         for _ in 0..(120 * 4) {
             sim.throttle = 1.0;
             sim.tick(&t);
-            max_pitch = max_pitch.max(sim.frame.angle);
+            max_pitch = max_pitch.max(sim.frame.angle - t.slope_angle(sim.frame.pos.x));
         }
         assert!(max_pitch > 0.4, "pitch {}", max_pitch);
+    }
+
+    /// Ride with the robot for `secs`, with or without easing off when the
+    /// rear spins, and return the distance covered.
+    fn climb(deg: f32, feather: bool, secs: f32) -> f32 {
+        let t = ramp(deg);
+        let mut sim = BikeSim::new(&BikeSetup::default(), &t, 10.0);
+        for _ in 0..(120.0 * secs) as usize {
+            let (th, br) = autopilot(&sim, &t, 1.0);
+            sim.throttle = if feather {
+                th
+            } else {
+                th / traction_feather(&sim)
+            };
+            sim.brake = br;
+            sim.tick(&t);
+            assert!(!sim.crashed);
+        }
+        sim.frame.pos.x - 10.0
+    }
+
+    #[test]
+    fn feathering_beats_full_throttle() {
+        for (deg, secs) in [(0.0, 2.0), (32.0, 5.0), (38.0, 5.0)] {
+            let pinned = climb(deg, false, secs);
+            let feathered = climb(deg, true, secs);
+            assert!(
+                feathered > pinned * 1.15 + 1.0,
+                "{} deg: feathered {} pinned {}",
+                deg,
+                feathered,
+                pinned
+            );
+        }
     }
 
     #[test]
@@ -882,5 +994,70 @@ mod big_power {
             }
         }
         assert!(sim.frame.pos.x > 100.0);
+    }
+}
+
+#[cfg(test)]
+mod spin_diag {
+    use super::*;
+
+    fn ramp(deg: f32) -> Track {
+        let mut t = Track::flat("ramp", 600.0);
+        t.looped = false;
+        let k = deg.to_radians().tan();
+        for i in 0..t.heights.len() {
+            let x = i as f32 * t.spacing;
+            t.heights[i] = (x - 12.0).max(0.0) * k;
+        }
+        t
+    }
+
+    #[test]
+    #[ignore]
+    fn print_spin() {
+        for deg in [0.0f32, 20.0, 30.0, 38.0] {
+            let t = ramp(deg);
+            for th in [0.3f32, 0.45, 0.6, 0.8, 1.0, -1.0] {
+                let mut sim = BikeSim::new(&BikeSetup::default(), &t, 10.0);
+                sim.auto_shift = false;
+                sim.gear = 1;
+                let mut maxp: f32 = -9.0;
+                let mut slip_s = 0.0;
+                let mut x2 = 0.0;
+                for k in 0..(120 * 4) {
+                    if k == 240 {
+                        x2 = sim.frame.pos.x - 10.0;
+                    }
+                    sim.throttle = if th < 0.0 {
+                        // feather: back off when the rear breaks loose
+                        let r = sim.wheels[1].slip_ratio;
+                        if sim.wheels[1].contact.is_some() && r > 0.25 {
+                            (1.0 - (r - 0.25) * 3.0).clamp(0.2, 1.0)
+                        } else {
+                            1.0
+                        }
+                    } else {
+                        th
+                    };
+                    sim.tick(&t);
+                    maxp = maxp.max(sim.frame.angle - t.slope_angle(sim.frame.pos.x));
+                    slip_s += sim.wheelspin() * TICK;
+                    if sim.crashed {
+                        break;
+                    }
+                }
+                println!(
+                    "deg {:>2} th {:.2}: x2 {:5.1} x {:6.1} v {:5.1} maxpitch {:.2} avgslip {:.2} crashed {}",
+                    deg,
+                    th,
+                    x2,
+                    sim.frame.pos.x - 10.0,
+                    sim.speed_kmh(),
+                    maxp,
+                    slip_s / 4.0,
+                    sim.crashed
+                );
+            }
+        }
     }
 }
