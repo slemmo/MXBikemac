@@ -46,6 +46,7 @@ pub struct Ui {
     pub ox: f32,
     pub oy: f32,
     pub mouse: Vec2,
+    pub mouse_delta: Vec2,
     pub pressed: bool,
     pub down: bool,
     pub released: bool,
@@ -64,6 +65,7 @@ impl Ui {
             ox: 0.0,
             oy: 0.0,
             mouse: Vec2::ZERO,
+            mouse_delta: Vec2::ZERO,
             pressed: false,
             down: false,
             released: false,
@@ -82,7 +84,9 @@ impl Ui {
         self.ox = (sw - VW * self.s) * 0.5;
         self.oy = (sh - VH * self.s) * 0.5;
         let (mx, my) = mouse_position();
-        self.mouse = vec2((mx - self.ox) / self.s, (my - self.oy) / self.s);
+        let m = vec2((mx - self.ox) / self.s, (my - self.oy) / self.s);
+        self.mouse_delta = m - self.mouse;
+        self.mouse = m;
         self.pressed = is_mouse_button_pressed(MouseButton::Left);
         self.down = is_mouse_button_down(MouseButton::Left);
         self.released = is_mouse_button_released(MouseButton::Left);
@@ -101,6 +105,47 @@ impl Ui {
             // clicking anywhere drops text focus; a text field re-grabs it
             self.focus = None;
         }
+    }
+
+    /// Only draw inside this virtual rectangle until `unclip`.
+    pub fn clip(&self, x: f32, y: f32, w: f32, h: f32) {
+        // the scissor rectangle is in framebuffer pixels (Retina is 2x)
+        let d = macroquad::miniquad::window::dpi_scale();
+        let p = self.to_screen(vec2(x, y));
+        let mut gl = unsafe { get_internal_gl() };
+        gl.flush();
+        gl.quad_gl.scissor(Some((
+            (p.x * d).floor() as i32,
+            (p.y * d).floor() as i32,
+            (w * self.s * d).ceil() as i32,
+            (h * self.s * d).ceil() as i32,
+        )));
+    }
+
+    pub fn unclip(&self) {
+        let mut gl = unsafe { get_internal_gl() };
+        gl.flush();
+        gl.quad_gl.scissor(None);
+    }
+
+    /// Scroll wheel movement this frame in mouse-wheel notches (positive =
+    /// away from the user). Trackpads give fractions for smooth scrolling.
+    pub fn wheel_notches(&self) -> f32 {
+        // what one notch reports: 120 on Windows, 10 on macOS (miniquad
+        // scales line deltas by 10; trackpads send pixels), 1 on Linux
+        let per_notch = if cfg!(windows) {
+            120.0
+        } else if cfg!(target_os = "macos") {
+            10.0
+        } else {
+            1.0
+        };
+        (self.wheel / per_notch).clamp(-4.0, 4.0)
+    }
+
+    /// True when the pointer moved since the last frame.
+    pub fn mouse_moved(&self) -> bool {
+        self.mouse_delta.length_squared() > 0.01
     }
 
     pub fn typing(&self) -> bool {

@@ -148,6 +148,13 @@ struct App {
     screen: Screen,
     demo: Demo,
     list_scroll: f32,
+    /// Track/bike list: the row the arrow keys have highlighted.
+    list_cursor: usize,
+    /// Track/bike list: set when the list opens, so it scrolls to the
+    /// current pick on its first frame.
+    list_reveal: bool,
+    /// Track/bike list: grab offset while the scrollbar thumb is dragged.
+    list_drag: Option<f32>,
     /// Keyboard controls screen: the slot waiting for a key press.
     capture: Option<(Action, usize)>,
     controls_msg: Option<String>,
@@ -191,6 +198,9 @@ impl App {
             screen: Screen::Menu,
             demo,
             list_scroll: 0.0,
+            list_cursor: 0,
+            list_reveal: true,
+            list_drag: None,
             capture: None,
             controls_msg: None,
             quit: false,
@@ -399,12 +409,16 @@ impl App {
         }
         y += 68.0;
         if ui.button(x, y, w, 44.0, &format!("Track: {}", tr.track.name)) {
-            self.list_scroll = 0.0;
+            self.list_cursor = self.track_idx;
+            self.list_reveal = true;
+            self.list_drag = None;
             next = Some(Screen::TrackSelect);
         }
         y += 54.0;
         if ui.button(x, y, w, 44.0, &format!("Bike: {}", bk.bike.name)) {
-            self.list_scroll = 0.0;
+            self.list_cursor = self.bike_idx;
+            self.list_reveal = true;
+            self.list_drag = None;
             next = Some(Screen::BikeSelect);
         }
         y += 54.0;
@@ -471,6 +485,9 @@ impl App {
         next.unwrap_or(Screen::Menu)
     }
 
+    /// A scrollable list of tracks or bikes. Scroll with the mouse wheel or
+    /// trackpad, the scrollbar, or the keys (Up/Down, Page Up/Down,
+    /// Home/End); Enter picks the highlighted row.
     fn list_screen(
         &mut self,
         title: &str,
@@ -482,21 +499,122 @@ impl App {
         ui.begin();
         ui.text(title, 48.0, 70.0, 40.0, pal::ACCENT);
         let mut picked = None;
+        let n = items.len();
         let row_h = 74.0;
         let top = 100.0;
-        let visible = ((VH - top - 90.0) / row_h).floor() as usize;
-        let max_scroll = items.len().saturating_sub(visible) as f32;
-        self.list_scroll = (self.list_scroll - ui.wheel.signum()).clamp(0.0, max_scroll);
-        let start = self.list_scroll as usize;
-        for (k, (name, desc, builtin)) in items.iter().enumerate().skip(start).take(visible) {
-            let y = top + (k - start) as f32 * row_h;
+        let list_h = VH - top - 90.0;
+        let visible = ((list_h / row_h).floor() as usize).max(1);
+        let max_scroll = n.saturating_sub(visible) as f32;
+        let scrollable = max_scroll > 0.0;
+        let bar_w = if scrollable { 22.0 } else { 0.0 };
+        let row_w = VW - 96.0 - if scrollable { bar_w + 12.0 } else { 0.0 };
+        let bar_x = 48.0 + row_w + 12.0;
+        let bar_h = visible as f32 * row_h - 8.0;
+        let mut cursor = self.list_cursor.min(n.saturating_sub(1));
+        let mut reveal = std::mem::take(&mut self.list_reveal);
+
+        // keyboard: move the highlight, keep it in view
+        let page = visible.saturating_sub(1).max(1);
+        if n > 0 && !ui.typing() {
+            let old = cursor;
+            if is_key_pressed(KeyCode::Down) {
+                cursor = (cursor + 1).min(n - 1);
+            }
+            if is_key_pressed(KeyCode::Up) {
+                cursor = cursor.saturating_sub(1);
+            }
+            if is_key_pressed(KeyCode::PageDown) {
+                cursor = (cursor + page).min(n - 1);
+            }
+            if is_key_pressed(KeyCode::PageUp) {
+                cursor = cursor.saturating_sub(page);
+            }
+            if is_key_pressed(KeyCode::Home) {
+                cursor = 0;
+            }
+            if is_key_pressed(KeyCode::End) {
+                cursor = n - 1;
+            }
+            if cursor != old {
+                reveal = true;
+            }
+            if is_key_pressed(KeyCode::Enter) || is_key_pressed(KeyCode::KpEnter) {
+                picked = Some(cursor);
+            }
+        }
+
+        // mouse wheel / trackpad: one row per notch, smooth on trackpads
+        let mut scroll = self.list_scroll;
+        scroll -= ui.wheel_notches();
+        if reveal && n > 0 {
+            let c = cursor as f32;
+            if c < scroll {
+                scroll = c;
+            } else if c > scroll + visible as f32 - 1.0 {
+                scroll = c - visible as f32 + 1.0;
+            }
+        }
+
+        // scrollbar: drag the thumb, or click the track to page
+        if scrollable {
+            let thumb_h = (bar_h * visible as f32 / n as f32).max(40.0);
+            let travel = bar_h - thumb_h;
+            let thumb_y = top + travel * (scroll.clamp(0.0, max_scroll) / max_scroll);
+            let over_thumb = ui.hit(bar_x, thumb_y, bar_w, thumb_h);
+            let over_bar = ui.hit(bar_x, top, bar_w, bar_h);
+            if ui.pressed && over_thumb {
+                self.list_drag = Some(ui.mouse.y - thumb_y);
+            } else if ui.pressed && over_bar {
+                scroll += if ui.mouse.y < thumb_y {
+                    -(page as f32)
+                } else {
+                    page as f32
+                };
+            }
+            if !ui.down {
+                self.list_drag = None;
+            }
+            if let Some(grab) = self.list_drag {
+                let t = ((ui.mouse.y - grab - top) / travel.max(1.0)).clamp(0.0, 1.0);
+                scroll = t * max_scroll;
+            }
+            let scroll_c = scroll.clamp(0.0, max_scroll);
+            let thumb_y = top + travel * (scroll_c / max_scroll);
+            ui.fill(bar_x, top, bar_w, bar_h, pal::BUTTON);
+            ui.fill(
+                bar_x + 3.0,
+                thumb_y + 3.0,
+                bar_w - 6.0,
+                thumb_h - 6.0,
+                if self.list_drag.is_some() || over_thumb {
+                    pal::ACCENT
+                } else {
+                    pal::ACCENT_DIM
+                },
+            );
+        } else {
+            self.list_drag = None;
+        }
+        scroll = scroll.clamp(0.0, max_scroll);
+        self.list_scroll = scroll;
+
+        // rows; a fractional scroll (trackpad, scrollbar drag) shifts them
+        // smoothly, so draw one extra and clip what spills past the list
+        let start = scroll.floor() as usize;
+        let frac = scroll - scroll.floor();
+        let clip_bot = top + visible as f32 * row_h - 8.0;
+        ui.clip(0.0, top, VW, clip_bot - top);
+        for (k, (name, desc, builtin)) in items.iter().enumerate().skip(start).take(visible + 1) {
+            let y = top + ((k - start) as f32 - frac) * row_h;
+            let rh = row_h - 8.0;
             let sel = k == selected;
-            let hot = ui.hit(48.0, y, VW - 96.0, row_h - 8.0);
+            let in_list = ui.mouse.y >= top && ui.mouse.y < clip_bot;
+            let hot = self.list_drag.is_none() && in_list && ui.hit(48.0, y, row_w, rh);
             ui.fill(
                 48.0,
                 y,
-                VW - 96.0,
-                row_h - 8.0,
+                row_w,
+                rh,
                 if sel {
                     pal::ACCENT_DIM
                 } else if hot {
@@ -505,11 +623,14 @@ impl App {
                     pal::BUTTON
                 },
             );
+            if k == cursor {
+                ui.stroke(48.0, y, row_w, rh, 2.0, pal::ACCENT);
+            }
             ui.text(name, 64.0, y + 28.0, 22.0, pal::TEXT);
             ui.text(desc, 64.0, y + 54.0, 15.0, pal::TEXT_DIM);
             ui.text_right(
                 if *builtin { "built-in" } else { "yours" },
-                VW - 64.0,
+                48.0 + row_w - 16.0,
                 y + 28.0,
                 14.0,
                 pal::TEXT_DIM,
@@ -517,7 +638,26 @@ impl App {
             if hot && ui.pressed {
                 picked = Some(k);
             }
+            if hot && ui.mouse_moved() {
+                cursor = k;
+            }
         }
+        ui.unclip();
+        if scrollable {
+            ui.text(
+                &format!(
+                    "{}-{} of {}   ·   scroll wheel, scrollbar or arrow keys, Enter to pick",
+                    start + 1,
+                    (start + visible).min(n),
+                    n
+                ),
+                240.0,
+                VH - 42.0,
+                15.0,
+                pal::TEXT_DIM,
+            );
+        }
+        self.list_cursor = cursor;
         let back =
             ui.button(48.0, VH - 70.0, 160.0, 44.0, "Back") || is_key_pressed(KeyCode::Escape);
         (picked, back)
